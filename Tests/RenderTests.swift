@@ -1280,6 +1280,50 @@ final class RenderTests: XCTestCase {
                                  page: 0), 0xFF)
     }
 
+    /// Eviction reports whether it ran, so the frame whose glyphs were
+    /// dropped can be drawn again, and a glyph dropped then fits after.
+    func testGlyphManagerEvictReportsAnOverflow() throws {
+        let family = FontManager().family(
+            descriptor: FontManager.defaultDescriptor(), size: 15,
+            scaleFactor: 2)
+        let rasterizer = GlyphRasterizer(width: 64, height: 64,
+                                         p3Colors: false)
+        // A page as big as the largest capital holds only one of them, so
+        // two pages fill the atlas.
+        let sizes = ["M", "W", "H"].map {
+            let bitmap = rasterizer.rasterize(
+                font: family.regular, foreground: RGBColor(neovim: 0),
+                text: $0, options: rasterOptions)
+            return (Int(bitmap.width), Int(bitmap.height))
+        }
+        let width = try XCTUnwrap(sizes.map(\.0).max())
+        let height = try XCTUnwrap(sizes.map(\.1).max())
+        for size in sizes {
+            XCTAssertGreaterThan(2 * size.0 + 1, width)
+            XCTAssertGreaterThan(2 * size.1 + 1, height)
+        }
+        let mask = try XCTUnwrap(makeCache(width: width, height: height,
+                                           maximumPages: 2))
+        let color = try XCTUnwrap(makeCache(width: width, height: height))
+        let manager = GlyphManager(
+            rasterizer: rasterizer, maskCache: mask, colorCache: color,
+            evictPreserve: 1, options: rasterOptions)
+        let white = RGBColor(neovim: 0xFFFFFF)
+        func glyph(_ text: String) -> CachedGlyph {
+            manager.glyph(font: family.regular, text: text, foreground: white)
+        }
+
+        XCTAssertEqual(glyph("M").rect.texture_origin.z, 0)
+        XCTAssertFalse(manager.evict())
+        XCTAssertEqual(glyph("W").rect.texture_origin.z, 1)
+        XCTAssertEqual(glyph("H").rect.size, .zero)
+        XCTAssertTrue(manager.evict())
+
+        XCTAssertEqual(glyph("H").rect.texture_origin.z, 1)
+        XCTAssertEqual(glyph("W").rect.texture_origin.z, 0)
+        XCTAssertFalse(manager.evict())
+    }
+
     func testTextureCacheRefusesToExceedHardPageLimit() throws {
         let cache = try XCTUnwrap(makeCache(
             width: 5, height: 4, maximumPages: 1))

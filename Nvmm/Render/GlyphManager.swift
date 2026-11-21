@@ -181,15 +181,21 @@ final class GlyphManager {
     }
 
     /// Evicts old pages from an atlas that could not fit its last glyph.
-    func evict() {
+    /// Returns true when an atlas did so. The frame that overflowed drew
+    /// those glyphs blank, so it is worth drawing again.
+    func evict() -> Bool {
+        var evicted = false
         if maskNeedsEviction {
             maskNeedsEviction = !performEviction(
                 cache: maskCache, map: &maskMap)
+            evicted = !maskNeedsEviction
         }
         if colorNeedsEviction {
             colorNeedsEviction = !performEviction(
                 cache: colorCache, map: &colorMap)
+            evicted = evicted || !colorNeedsEviction
         }
+        return evicted
     }
 
     private func performEviction<Key: Hashable>(

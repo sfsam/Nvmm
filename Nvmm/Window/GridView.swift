@@ -142,6 +142,9 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     private let frameBuffers = [MetalFrameBuffer(), MetalFrameBuffer(),
                                 MetalFrameBuffer()]
     private var frameIndex: UInt64 = 0
+    /// True from a redraw for a glyph atlas overflow until a frame draws
+    /// without one.
+    private var redrewForOverflow = false
 
     // Cursor blink and activation state.
     private var cursorOpacity: Float = 1
@@ -1190,7 +1193,17 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         commandBuffer.waitUntilScheduled()
         drawable.present()
 
-        context.glyphManager.evict()
+        // An atlas overflow drew some glyphs blank, so draw again once room
+        // is made. Not again until a frame fits: one needing more than the
+        // whole atlas would overflow on every redraw.
+        if context.glyphManager.evict() {
+            if !redrewForOverflow {
+                redrewForOverflow = true
+                needsDisplay = true
+            }
+        } else {
+            redrewForOverflow = false
+        }
         return true
     }
 
