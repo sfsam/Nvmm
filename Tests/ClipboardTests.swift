@@ -70,6 +70,23 @@ final class ClipboardTests: XCTestCase {
                                .string("")]))
     }
 
+    /// Lines split on LF alone: a CR or Unicode line separator inside a
+    /// yanked line stays in it, and CRLF from another app is one break.
+    func testGetSplitsOnLineFeedOnly() {
+        let lines = ["a\r", "b\u{2028}c", "d\re", "\u{85}", ""]
+        _ = set(lines, "V")
+        XCTAssertEqual(result(get()),
+                       .array([.array(lines.map(MPValue.string)),
+                               .string("l")]))
+
+        pasteboard.declareTypes([.string], owner: nil)
+        pasteboard.setString("one\r\ntwo\rthree\r\n\r\n", forType: .string)
+        XCTAssertEqual(result(get()),
+                       .array([.array(["one", "two\rthree", "", ""]
+                                   .map(MPValue.string)),
+                               .string("")]))
+    }
+
     func testSetRejectsMalformedArguments() {
         let cases: [(String, [MPValue])] = [
             ("single argument", [.array([])]),

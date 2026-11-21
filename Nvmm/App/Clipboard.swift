@@ -77,7 +77,10 @@ import AppKit
         guard let text = pasteboard.string(forType: .string) else {
             return .result(.array([.array([]), .string("")]))
         }
-        return clipboardData(text: text, regtype: .unknown)
+        // Other apps may end lines with CRLF, which would otherwise leave a
+        // trailing CR on each line.
+        return clipboardData(text: text.replacing("\r\n", with: "\n"),
+                             regtype: .unknown)
     }
 
     /// Writes `[lines, regtype]` to `pasteboard`, storing the register type in
@@ -147,10 +150,14 @@ import AppKit
     }
 
     /// Splits pasteboard text into Neovim's line list and pairs it with the
-    /// register type, matching how Vim stores a yanked register.
+    /// register type, matching how Vim stores a yanked register. Splits on LF
+    /// alone, the separator `set(_:pasteboard:)` joins with, so a CR or other
+    /// line separator inside a line stays part of that line.
     private static func clipboardData(text: String,
                                       regtype: RegisterType) -> RequestOutcome {
-        let lines = text.components(separatedBy: .newlines).map(MPValue.string)
+        let lines = text.unicodeScalars
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map { MPValue.string(String($0)) }
         return .result(.array([.array(lines), .string(regtype.regtype)]))
     }
 }
