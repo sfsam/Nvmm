@@ -144,12 +144,16 @@ final class GlyphTextureCache {
         }
         pageIndex = nextPage
 
-        xUsed = min(Int(bitmap.width) + 1, xSize)
-        yUsed = min(Int(bitmap.height), ySize)
-        rowHeight = yUsed
+        // The bitmap opens the first row at the top of the page. A bitmap
+        // larger than a page is cut to fit.
+        let width = min(Int(bitmap.width), xSize)
+        let height = min(Int(bitmap.height), ySize)
+        xUsed = width + 1
+        yUsed = 0
+        rowHeight = height
 
         let region = MTLRegion(origin: MTLOrigin(x: 0, y: 0, z: 0),
-                               size: MTLSize(width: xUsed, height: yUsed, depth: 1))
+                               size: MTLSize(width: width, height: height, depth: 1))
         replace(region: region, slice: pageIndex, bitmap: bitmap)
 
         return simd_short3(0, 0, Int16(pageIndex))

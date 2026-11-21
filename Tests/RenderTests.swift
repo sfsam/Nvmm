@@ -1126,26 +1126,57 @@ final class RenderTests: XCTestCase {
 
     /// A synthetic bitmap of an exact size, so page packing can be reasoned
     /// about without depending on a font's glyph metrics.
-    private func makeBitmap(width: Int, height: Int) -> GlyphBitmap {
+    /// Every pixel is `value`. Each row is followed by `padding` bytes of
+    /// 0xFF that are not part of the glyph, as in the rasterizer's canvas.
+    private func makeBitmap(width: Int, height: Int, value: UInt8 = 0,
+                            padding: Int = 0) -> GlyphBitmap {
+        let stride = width + padding
         let storage = UnsafeMutablePointer<UInt8>.allocate(
-            capacity: width * height)
-        storage.initialize(repeating: 0, count: width * height)
+            capacity: stride * height)
+        storage.initialize(repeating: 0xFF, count: stride * height)
+        for row in 0..<height {
+            (storage + row * stride).update(repeating: value, count: width)
+        }
         addTeardownBlock { storage.deallocate() }
-        return GlyphBitmap(buffer: storage, stride: width, leftBearing: 0,
+        return GlyphBitmap(buffer: storage, stride: stride, leftBearing: 0,
                            ascent: Int16(height), width: Int16(width),
                            height: Int16(height), format: .mask)
     }
 
-    private func makeCache(
-        width: Int, height: Int, initialCapacity: Int = 1,
-        maximumPages: Int = 64,
-        makeTexture: GlyphTextureCache.TextureFactory? = nil
-    ) throws -> GlyphTextureCache? {
+    /// Reads one pixel of a cache page. The copy runs on the cache's queue,
+    /// so it waits for every copy the cache committed to that texture.
+    private func pixel(of cache: GlyphTextureCache, queue: MTLCommandQueue,
+                       x: Int, y: Int, page: Int) throws -> UInt8 {
+        let buffer = try XCTUnwrap(queue.device.makeBuffer(
+            length: 1, options: .storageModeShared))
+        let commandBuffer = try XCTUnwrap(queue.makeCommandBuffer())
+        let blit = try XCTUnwrap(commandBuffer.makeBlitCommandEncoder())
+        blit.copy(from: cache.texture, sourceSlice: page, sourceLevel: 0,
+                  sourceOrigin: MTLOrigin(x: x, y: y, z: 0),
+                  sourceSize: MTLSize(width: 1, height: 1, depth: 1),
+                  to: buffer, destinationOffset: 0,
+                  destinationBytesPerRow: 1, destinationBytesPerImage: 1)
+        blit.endEncoding()
+        commandBuffer.commit()
+        commandBuffer.waitUntilCompleted()
+        return buffer.contents().load(as: UInt8.self)
+    }
+
+    private func makeQueue() throws -> MTLCommandQueue {
         try requireDevice()
-        guard let device = MTLCreateSystemDefaultDevice(),
-              let queue = device.makeCommandQueue() else {
+        guard let queue = MTLCreateSystemDefaultDevice()?
+            .makeCommandQueue() else {
             throw XCTSkip("No Metal command queue")
         }
+        return queue
+    }
+
+    private func makeCache(
+        width: Int, height: Int, initialCapacity: Int = 1,
+        maximumPages: Int = 64, queue: MTLCommandQueue? = nil,
+        makeTexture: GlyphTextureCache.TextureFactory? = nil
+    ) throws -> GlyphTextureCache? {
+        let queue = try queue ?? makeQueue()
         guard let makeTexture else {
             return GlyphTextureCache(
                 queue: queue, pixelFormat: .r8Unorm,
@@ -1184,6 +1215,29 @@ final class RenderTests: XCTestCase {
         XCTAssertLessThanOrEqual(cache.pagesUsed, cache.pagesCapacity)
         origin = try XCTUnwrap(cache.add(bitmap))
         XCTAssertLessThan(Int(origin.z), cache.pagesCapacity)
+    }
+
+    // A 9x4 page holds two 4x4 bitmaps side by side, at x 0 and x 5.
+
+    /// A bitmap that opens a page starts its first row at the top, so the
+    /// next one fits beside it. Only the bitmap's own columns are uploaded.
+    func testNewPageStartsItsFirstRowAtTheTop() throws {
+        let queue = try makeQueue()
+        let cache = try XCTUnwrap(makeCache(width: 9, height: 4,
+                                            queue: queue))
+        let bitmap = makeBitmap(width: 4, height: 4)
+
+        XCTAssertEqual(cache.add(bitmap), simd_short3(0, 0, 0))
+        XCTAssertEqual(cache.add(bitmap), simd_short3(5, 0, 0))
+        let opener = makeBitmap(width: 4, height: 4, value: 0x80, padding: 1)
+        XCTAssertEqual(cache.add(opener), simd_short3(0, 0, 1))
+        XCTAssertEqual(cache.add(bitmap), simd_short3(5, 0, 1))
+        XCTAssertEqual(cache.pagesUsed, 2)
+
+        XCTAssertEqual(try pixel(of: cache, queue: queue, x: 3, y: 3,
+                                 page: 1), 0x80)
+        XCTAssertNotEqual(try pixel(of: cache, queue: queue, x: 4, y: 0,
+                                    page: 1), 0xFF)
     }
 
     func testTextureCacheRefusesToExceedHardPageLimit() throws {
