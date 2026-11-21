@@ -173,8 +173,14 @@ nonisolated let nvimPasteChunkBytes = 256 << 10
 ///
 /// Neovim's streaming paste protocol consumes these chunks sequentially. The
 /// empty string remains one chunk so it still represents a real paste request.
+///
+/// Chunks end between scalars, not Characters: one Character can be larger
+/// than any chunk, such as a letter with thousands of combining marks.
+/// Neovim joins the chunks' bytes, so a Character split across two chunks
+/// is whole again in the buffer.
 nonisolated func pasteChunks(_ text: String, maximumBytes: Int) -> [String] {
-    precondition(maximumBytes > 0)
+    // Each chunk must fit the longest scalar, four bytes, to move forward.
+    precondition(maximumBytes >= 4)
     if text.utf8.count <= maximumBytes { return [text] }
 
     var chunks: [String] = []
@@ -183,7 +189,7 @@ nonisolated func pasteChunks(_ text: String, maximumBytes: Int) -> [String] {
         var end = text.utf8.index(
             start, offsetBy: maximumBytes, limitedBy: text.endIndex)
             ?? text.endIndex
-        while String.Index(end, within: text) == nil {
+        while String.Index(end, within: text.unicodeScalars) == nil {
             end = text.utf8.index(before: end)
         }
         chunks.append(String(text[start..<end]))

@@ -966,6 +966,17 @@ final class NeovimProcessTests: XCTestCase {
         XCTAssertEqual(pasteChunks("", maximumBytes: 4), [""])
     }
 
+    /// One Character larger than a chunk is split between its scalars
+    /// rather than looping forever.
+    func testPasteChunksSplitACharacterLargerThanAChunk() {
+        let text = "e" + String(repeating: "\u{301}", count: 10) + "🙂"
+        XCTAssertEqual(text.count, 2)
+        let chunks = pasteChunks(text, maximumBytes: 4)
+
+        XCTAssertEqual(chunks.joined(), text)
+        XCTAssertTrue(chunks.allSatisfy { 1...4 ~= $0.utf8.count })
+    }
+
     /// A paste into a Neovim blocked awaiting input is refused rather than
     /// sent: `nvim_paste` is deferred while blocked, and awaiting it in the
     /// serialized command consumer would park every later keystroke behind
@@ -1312,6 +1323,55 @@ final class NeovimProcessTests: XCTestCase {
                 [.int(0), .int(0), .int(-1), .bool(false)])
             XCTAssertEqual(response.result, .array(
                 ["one", "two\rthree", "four"].map(MPValue.string)))
+        }
+    }
+
+    /// A Character larger than a paste chunk arrives in pieces, and Neovim
+    /// joins them into the same text in Normal, Insert, and Command-line
+    /// mode.
+    func testPasteJoinsACharacterSplitAcrossChunks() async throws {
+        let marks = nvimPasteChunkBytes / 2 + 10
+        let text = "xe" + String(repeating: "\u{301}", count: marks) + "y"
+        XCTAssertGreaterThan(
+            pasteChunks(text, maximumBytes: nvimPasteChunkBytes).count, 1)
+        try await withNvim { process in
+            try await attachLinegridUI(process)
+            for keys in ["", "o"] {
+                if !keys.isEmpty {
+                    _ = try await process.request("nvim_input", [.string(keys)])
+                    let inserting = await waitUntilTrue(
+                        process, "mode() ==# 'i'")
+                    XCTAssertTrue(inserting)
+                }
+                await process.perform(.paste(text, refused: {
+                    XCTFail("paste was refused")
+                }))
+                let line = try await process.request(
+                    "nvim_get_current_line")
+                XCTAssertEqual(line.result.stringValue, text,
+                               "mode after \"\(keys)\"")
+                _ = try await process.request("nvim_input", [.string("<Esc>")])
+            }
+
+            // The command line takes chunks as typed keys instead. It grows
+            // slow with thousands of marks on one letter, chunked or not, so
+            // a shorter Character is split into smaller chunks by hand.
+            let short = "xe" + String(repeating: "\u{301}", count: 1000) + "y"
+            let chunks = pasteChunks(short, maximumBytes: 700)
+            XCTAssertGreaterThan(chunks.count, 2)
+            _ = try await process.request("nvim_input", [.string(":")])
+            let commandLine = await waitUntilTrue(process, "mode() ==# 'c'")
+            XCTAssertTrue(commandLine)
+            for (index, chunk) in chunks.enumerated() {
+                let phase = index == 0 ? 1 : index == chunks.count - 1 ? 3 : 2
+                _ = try await process.request("nvim_paste", [
+                    .string(chunk), .bool(false), .int(MPInteger(phase)),
+                ])
+            }
+            let typed = try await process.request(
+                "nvim_call_function", [.string("getcmdline"), .array([])])
+            XCTAssertEqual(typed.result.stringValue, short)
+            _ = try await process.request("nvim_input", [.string("<Esc>")])
         }
     }
 
