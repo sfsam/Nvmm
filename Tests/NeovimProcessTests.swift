@@ -1298,6 +1298,23 @@ final class NeovimProcessTests: XCTestCase {
         }
     }
 
+    /// A paste breaks lines at CRLF as at LF, leaving no CR at their ends,
+    /// while a lone CR stays in its line.
+    func testPasteTreatsCRLFAsOneLineBreak() async throws {
+        try await withNvim { process in
+            try await attachLinegridUI(process)
+            await process.perform(.paste("one\r\ntwo\rthree\r\nfour",
+                                         refused: {
+                XCTFail("paste was refused")
+            }))
+            let response = try await process.request(
+                "nvim_buf_get_lines",
+                [.int(0), .int(0), .int(-1), .bool(false)])
+            XCTAssertEqual(response.result, .array(
+                ["one", "two\rthree", "four"].map(MPValue.string)))
+        }
+    }
+
     /// Preedit text splits into as many clusters, and takes as many cells,
     /// as Neovim gives the same text.
     func testCompositionClustersAndWidthsMatchNeovim() async throws {

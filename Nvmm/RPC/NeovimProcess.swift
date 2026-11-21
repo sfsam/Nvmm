@@ -613,7 +613,11 @@ actor NeovimProcess {
         // runs requests is dismissed, since Neovim pastes nothing there.
         guard await !staysBlockedAwaitingInput(),
               await dismissAnsweringHitEnterPrompt() else { return false }
-        let chunks = pasteChunks(data, maximumBytes: nvimPasteChunkBytes)
+        // Text from other apps may end lines with CRLF. Lines break at LF
+        // alone (crlf is false), which would leave a CR on each line, so
+        // CRLF becomes LF. A lone CR stays, as when the clipboard is read.
+        let text = data.replacing("\r\n", with: "\n")
+        let chunks = pasteChunks(text, maximumBytes: nvimPasteChunkBytes)
         for (index, chunk) in chunks.enumerated() {
             let phase: Int
             if chunks.count == 1 {
