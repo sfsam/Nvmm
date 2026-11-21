@@ -218,11 +218,9 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     // has attached and so cannot bound a stall before that.
     private var hiddenWindowBackstopTask: Task<Void, Never>?
 
-    // The first transport-start result and callers awaiting it. Normal GUI
-    // launches do not wait; the CLI does so it can report a spawn failure.
-    private var startupOutcome: WindowStartupOutcome?
-    private var startupWaiters:
-        [CheckedContinuation<WindowStartupOutcome, Never>] = []
+    // Receives the first transport-start result. Normal GUI launches pass
+    // none; the CLI passes one so it can report a failure.
+    private var startupHandler: ((WindowStartupOutcome) -> Void)?
 
     // A waiting CLI request associated with this window. It observes closure
     // but does not own the window or affect its quit behavior.
@@ -424,9 +422,16 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     /// `environment` is the complete environment forwarded by a control
     /// request. Nil identifies a native window, whose login shell inherits
     /// the app environment and sources the user's profile.
+    ///
+    /// `onStartup` receives the first attempt's result: `.started` once the
+    /// child exists, or the failure. It runs before any alert, and may run
+    /// before this returns. A window that closes first reports a failure.
+    /// Reconnection does not report again.
     func start(files: [String] = [], directory: String? = nil,
                arguments: [String] = [],
-               environment: [String: String]? = nil) {
+               environment: [String: String]? = nil,
+               onStartup: ((WindowStartupOutcome) -> Void)? = nil) {
+        startupHandler = onStartup
         startupFiles = files
         startupArguments = arguments
         startupDirectory = directory
@@ -435,27 +440,16 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         launch()
     }
 
-    /// Waits for the first transport start attempt to succeed or fail.
-    ///
-    /// The result is retained, so a caller arriving after the spawn completed
-    /// receives it immediately. Reconnection does not change the first result.
-    func waitForStartup() async -> WindowStartupOutcome {
-        if let startupOutcome { return startupOutcome }
-        return await withCheckedContinuation { continuation in
-            startupWaiters.append(continuation)
-        }
-    }
-
     func setCLIResponseChannel(_ channel: CLIResponseChannel) {
         cliResponseChannel = channel
     }
 
+    /// Reports the first start result. Every failure path calls this before
+    /// `presentError`, so the report goes out while its modal alert is open.
     private func resolveStartup(_ outcome: WindowStartupOutcome) {
-        guard startupOutcome == nil else { return }
-        startupOutcome = outcome
-        let waiters = startupWaiters
-        startupWaiters.removeAll()
-        for waiter in waiters { waiter.resume(returning: outcome) }
+        guard let handler = startupHandler else { return }
+        startupHandler = nil
+        handler(outcome)
     }
 
     /// Configures rendering and connects to an already-running Neovim listening
@@ -1850,6 +1844,10 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         // The window is gone, so it counts as exited for any termination drain
         // holding a reference to it.
         hasExited = true
+        // The render task holds this controller weakly, so a start still in
+        // progress might never report. Answer it now.
+        resolveStartup(.failed(String(localized:
+            "The window closed before Neovim started.")))
         cliResponseChannel?.closed()
         cliResponseChannel = nil
         saveFrame()

@@ -382,12 +382,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                                cascadingFrom source: WindowController?) {
         let controller = makeRegisteredController(cascadingFrom: source)
         if request.wait { controller.setCLIResponseChannel(channel) }
+        // A failure inside start() shows a modal alert before start()
+        // returns, so the reply must be registered first.
         controller.start(files: request.files,
                          directory: request.workingDirectory,
                          arguments: request.arguments,
-                         environment: request.environment)
-        Task {
-            switch await controller.waitForStartup() {
+                         environment: request.environment) { outcome in
+            switch outcome {
             case .started:
                 channel.accepted(wait: request.wait)
             case .failed(let message):
