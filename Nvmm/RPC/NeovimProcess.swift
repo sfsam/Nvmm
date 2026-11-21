@@ -1716,6 +1716,9 @@ private nonisolated final class TransportIO: @unchecked Sendable {
     private var inboundQueuedBytes = 0
     private var readBuffer = [UInt8](repeating: 0, count: 16384)
     private var closed = false
+    /// Set once a write fails with EPIPE. Later output is dropped, while
+    /// reading goes on until EOF ends the connection.
+    private var peerStoppedReading = false
     private var pendingCancels = 2
 
     init(readFD: Int32, writeFD: Int32, limits: RPCResourceLimits,
@@ -1727,6 +1730,9 @@ private nonisolated final class TransportIO: @unchecked Sendable {
 
         setNonBlocking(readFD)
         if writeFD != readFD { setNonBlocking(writeFD) }
+        // A write after Neovim exits fails with EPIPE instead of raising
+        // SIGPIPE, which would terminate the app. Works on pipes and sockets.
+        _ = fcntl(writeFD, F_SETNOSIGPIPE, 1)
 
         readSource = DispatchSource.makeReadSource(fileDescriptor: readFD, queue: queue)
         writeSource = DispatchSource.makeWriteSource(fileDescriptor: writeFD, queue: queue)
@@ -1743,7 +1749,7 @@ private nonisolated final class TransportIO: @unchecked Sendable {
     /// Queues bytes to be written. Resumes the write source if it was idle.
     func send(_ bytes: [UInt8]) {
         queue.async {
-            guard !self.closed else { return }
+            guard !self.closed, !self.peerStoppedReading else { return }
             guard bytes.count <=
                     self.limits.maximumOutboundQueuedBytes -
                     self.outgoingBytes
@@ -1835,7 +1841,9 @@ private nonisolated final class TransportIO: @unchecked Sendable {
 
         if written == -1 {
             let error = errno
-            if error != EAGAIN && error != EWOULDBLOCK {
+            if error == EPIPE {
+                stopWriting()
+            } else if error != EAGAIN && error != EWOULDBLOCK {
                 beginShutdown(.writeFailed(errno: error))
             }
             return
@@ -1856,6 +1864,24 @@ private nonisolated final class TransportIO: @unchecked Sendable {
                 outgoing.removeFirst(outgoingHead)
                 outgoingHead = 0
             }
+        }
+    }
+
+    /// Handles EPIPE: Neovim stopped reading. It closes an RPC channel's input
+    /// only with its output (on exit, or `chanclose()`, which refuses to close
+    /// just one), so EOF follows. Ending the connection here would discard
+    /// what Neovim wrote that is not yet read, such as a final redraw or a
+    /// `:restart` handoff. So writing stops, and reading continues until EOF
+    /// reports an orderly close.
+    private func stopWriting() {
+        peerStoppedReading = true
+        outgoing.removeAll()
+        outgoingHead = 0
+        outgoingOffset = 0
+        outgoingBytes = 0
+        if writeResumed {
+            writeSource.suspend()
+            writeResumed = false
         }
     }
 

@@ -1131,6 +1131,24 @@ final class NeovimProcessTests: XCTestCase {
         await process.disconnect()
     }
 
+    /// The RPC write descriptor is set to fail a write to a pipe with no
+    /// reader, as when Neovim exits, with EPIPE rather than SIGPIPE, which
+    /// would end the app.
+    func testRPCWriteDescriptorRaisesNoSIGPIPE() async throws {
+        var input: [Int32] = [-1, -1]
+        var output: [Int32] = [-1, -1]
+        XCTAssertEqual(pipe(&input), 0)
+        XCTAssertEqual(pipe(&output), 0)
+        defer {
+            close(input[1])
+            close(output[0])
+        }
+        let process = NeovimProcess()
+        await process.attach(readFD: input[0], writeFD: output[1])
+        XCTAssertEqual(fcntl(output[1], F_GETNOSIGPIPE), 1)
+        await process.disconnect()
+    }
+
     /// A disconnect fails the request waiting on it, and every request
     /// made after it.
     func testDisconnectFailsPendingAndLaterRequests() async throws {
