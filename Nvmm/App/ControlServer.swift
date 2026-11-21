@@ -113,9 +113,14 @@ final class ControlServer {
 
     deinit {
         descriptorRetryTimer?.cancel()
-        if case .pausedForDescriptors = acceptState { source?.resume() }
-        source?.cancel()
-        if descriptor != -1 { close(descriptor) }
+        // No source means stop() ran or start() failed, and the path may
+        // belong to another server.
+        guard let source else { return }
+        if case .pausedForDescriptors = acceptState { source.resume() }
+        source.cancel()
+        // The cancel handler closes the listener later, so unlink now to
+        // let a new server bind the path at once.
+        Self.removeSocket(at: path)
     }
 
     var pendingConnectionCount: Int { pendingConnections.count }
@@ -135,10 +140,11 @@ final class ControlServer {
         acceptState = .cancelled
         source?.cancel()
         source = nil
-        if descriptor != -1 {
-            close(descriptor)
-            descriptor = -1
-        }
+        descriptor = -1
+        Self.removeSocket(at: path)
+    }
+
+    private nonisolated static func removeSocket(at path: String) {
         var info = stat()
         if lstat(path, &info) == 0,
            info.st_mode & S_IFMT == S_IFSOCK,
@@ -171,6 +177,9 @@ final class ControlServer {
         let source = DispatchSource.makeReadSource(
             fileDescriptor: socket, queue: .main)
         source.setEventHandler { [weak self] in self?.acceptClients() }
+        // Closing the descriptor before the cancel handler runs could let
+        // the source watch a new descriptor that reuses its number.
+        source.setCancelHandler { close(socket) }
         self.source = source
         acceptState = .running
         source.resume()
@@ -335,6 +344,7 @@ private final class ControlConnection {
     private let didCompleteRequest: @MainActor (ControlConnection) -> Void
     private let didFinish: @MainActor (ControlConnection) -> Void
     private var source: DispatchSourceRead?
+    private var readingSuspended = false
     private var deadline: DispatchSourceTimer?
     private var input = Data()
     private var awaitingRequest = true
@@ -355,12 +365,20 @@ private final class ControlConnection {
         didFinish = finish
     }
 
-    nonisolated deinit {}
+    // Releasing a suspended source traps, so a connection dropped without
+    // finish() resumes its source and lets the cancel handler close it.
+    nonisolated deinit {
+        if readingSuspended { source?.resume() }
+        source?.cancel()
+    }
 
     func start() {
         let source = DispatchSource.makeReadSource(
             fileDescriptor: descriptor, queue: .main)
         source.setEventHandler { [weak self] in self?.readRequest() }
+        // The cancel handler is the only place that closes the descriptor,
+        // since closing it earlier could let the source watch a reused one.
+        source.setCancelHandler { [descriptor] in close(descriptor) }
         self.source = source
         source.resume()
 
@@ -397,9 +415,9 @@ private final class ControlConnection {
         finished = true
         deadline?.cancel()
         deadline = nil
+        if readingSuspended { source?.resume() }
         source?.cancel()
         source = nil
-        close(descriptor)
         if awaitingRequest {
             awaitingRequest = false
             didCompleteRequest(self)
@@ -432,8 +450,10 @@ private final class ControlConnection {
                     channel.error("Control request has trailing data.")
                     return
                 }
-                source?.cancel()
-                source = nil
+                // Suspend rather than cancel: the cancel handler closes the
+                // descriptor, which still has to carry the response.
+                source?.suspend()
+                readingSuspended = true
                 do {
                     let request = try JSONDecoder().decode(
                         CLIRequest.self, from: input[..<newline])

@@ -279,6 +279,62 @@ final class ControlServerTests: XCTestCase {
         XCTAssertEqual(errno, ENOENT)
     }
 
+    /// A held wait connection whose server is released without stop() is
+    /// still closed, so its helper sees end-of-file.
+    @MainActor
+    func testReleasedServerClosesHeldConnection() async throws {
+        let endpoint = try TestEndpoint()
+        defer { endpoint.remove() }
+        var server: ControlServer? = try ControlServer(
+            path: endpoint.socketPath) { request, channel in
+            channel.accepted(wait: request.wait)
+        }
+
+        let descriptor = try Self.connect(to: endpoint.socketPath)
+        defer { close(descriptor) }
+        try Self.write(try Self.requestLine(wait: true), to: descriptor)
+        let response = try await Self.readResponseAsync(descriptor)
+        XCTAssertEqual(response, .accepted)
+
+        XCTAssertNotNil(server)
+        server = nil
+        let end = try await Self.readResponseAsync(descriptor)
+        XCTAssertNil(end)
+    }
+
+    /// A server released without stop() frees its path right away, though
+    /// its listener closes later.
+    @MainActor
+    func testReleasedServerFreesItsPathAtOnce() throws {
+        let endpoint = try TestEndpoint()
+        defer { endpoint.remove() }
+        var server: ControlServer? = try ControlServer(
+            path: endpoint.socketPath) { _, _ in }
+        XCTAssertNotNil(server)
+        server = nil
+
+        let next = try ControlServer(path: endpoint.socketPath) { _, _ in }
+        next.stop()
+    }
+
+    /// A second server that cannot start leaves the running one's socket.
+    @MainActor
+    func testRefusedServerKeepsTheRunningServersSocket() async throws {
+        let endpoint = try TestEndpoint()
+        defer { endpoint.remove() }
+        let server = try ControlServer(path: endpoint.socketPath) {
+            _, channel in channel.accepted(wait: false)
+        }
+        defer { server.stop() }
+
+        XCTAssertThrowsError(
+            try ControlServer(path: endpoint.socketPath) { _, _ in })
+
+        let responses = try await Self.exchangeAsync(
+            Self.request(), path: endpoint.socketPath)
+        XCTAssertEqual(responses, [.accepted])
+    }
+
     @MainActor
     private func waitUntil(
         _ condition: @escaping @MainActor () -> Bool
@@ -298,6 +354,25 @@ final class ControlServerTests: XCTestCase {
                                  forceNewWindow: false, wait: wait)
         request.environment = [:]
         return request
+    }
+
+    private nonisolated static func requestLine(
+        wait: Bool = false
+    ) throws -> Data {
+        var line = try JSONEncoder().encode(request(wait: wait))
+        line.append(0x0a)
+        return line
+    }
+
+    private nonisolated static func write(
+        _ data: Data, to descriptor: Int32
+    ) throws {
+        let count = data.withUnsafeBytes {
+            Darwin.write(descriptor, $0.baseAddress, $0.count)
+        }
+        guard count == data.count else {
+            throw CLIError.system(errno)
+        }
     }
 
     /// Runs one request through the helper's own client, the way `nvmm`
@@ -338,6 +413,13 @@ final class ControlServerTests: XCTestCase {
         guard result.error == 0 else {
             throw CLIError.system(result.error)
         }
+        // Set while connected: macOS rejects it once the peer has closed.
+        do {
+            try setReceiveTimeout(result.fd)
+        } catch {
+            close(result.fd)
+            throw error
+        }
         return result.fd
     }
 
@@ -347,7 +429,6 @@ final class ControlServerTests: XCTestCase {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
                 do {
-                    try setReceiveTimeout(descriptor)
                     var input = Data()
                     var byte: UInt8 = 0
                     while true {
