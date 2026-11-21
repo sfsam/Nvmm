@@ -1666,7 +1666,13 @@ extension NeovimProcess {
 
     /// The `nvim_set_client_info` arguments identifying this UI client.
     private func clientInfoArguments() -> [MPValue] {
-        let version: MPValue = .map([(.string("major"), .int(0)), (.string("minor"), .int(1))])
+        // The app version, such as 1.8.0, as major, minor, and patch numbers.
+        let appVersion = Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let numbers = appVersion.split(separator: ".")
+            .map { Int($0) }.prefix { $0 != nil }.compactMap { $0 }
+        let version: MPValue = .map(zip(["major", "minor", "patch"], numbers)
+            .map { (.string($0), .int(MPInteger($1))) })
         // Declares the reverse-RPC methods dispatched by `handleRequest`, so
         // channel inspection describes them; the `nargs` count matches.
         let methods: MPValue = .map([

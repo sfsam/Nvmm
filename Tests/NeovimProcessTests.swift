@@ -1277,6 +1277,27 @@ final class NeovimProcessTests: XCTestCase {
 
     // MARK: Real-Neovim cases
 
+    /// The UI channel's client info carries the app's own version.
+    func testClientInfoReportsTheAppVersion() async throws {
+        let appVersion = try XCTUnwrap(Bundle.main.object(
+            forInfoDictionaryKey: "CFBundleShortVersionString") as? String)
+        try await withNvim { process in
+            try await attachLinegridUI(process)
+            // Channel 0 is the caller's, so this asks over RPC, not from Lua.
+            let response = try await process.request(
+                "nvim_get_chan_info", [.int(0)])
+            func field(_ value: MPValue?, _ key: String) -> MPValue? {
+                value?.mapValue?.first { $0.0.stringValue == key }?.1
+            }
+            let version = field(field(response.result, "client"), "version")
+            let parts = ["major", "minor", "patch"].compactMap {
+                field(version, $0)?.integer.map { String($0.signed) }
+            }
+            XCTAssertEqual(parts.joined(separator: "."), appVersion,
+                           "\(response)")
+        }
+    }
+
     /// Preedit text splits into as many clusters, and takes as many cells,
     /// as Neovim gives the same text.
     func testCompositionClustersAndWidthsMatchNeovim() async throws {
