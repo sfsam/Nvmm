@@ -1195,9 +1195,9 @@ final class RenderTests: XCTestCase {
     // the first, so every add after the first needs a new page.
 
     /// `preserve` counts the pages to keep. Preserving more than are in use
-    /// keeps them all; preserving as many as the current page index still
-    /// drops one, because the index is zero-based. Either way the current
-    /// page stays within the texture's slice count.
+    /// keeps them all; preserving fewer keeps that many and opens a fresh
+    /// page after them. Either way the current page stays within the
+    /// texture's slice count.
     func testEvictKeepsOnlyThePreservedPages() throws {
         let cache = try XCTUnwrap(makeCache(width: 5, height: 4))
         let bitmap = makeBitmap(width: 4, height: 4)
@@ -1211,7 +1211,7 @@ final class RenderTests: XCTestCase {
 
         XCTAssertEqual(cache.pagesUsed, 3)
         XCTAssertEqual(cache.evict(preserve: 2), 1)
-        XCTAssertEqual(cache.pagesUsed, 2)
+        XCTAssertEqual(cache.pagesUsed, 3)
         XCTAssertLessThanOrEqual(cache.pagesUsed, cache.pagesCapacity)
         origin = try XCTUnwrap(cache.add(bitmap))
         XCTAssertLessThan(Int(origin.z), cache.pagesCapacity)
@@ -1238,6 +1238,46 @@ final class RenderTests: XCTestCase {
                                  page: 1), 0x80)
         XCTAssertNotEqual(try pixel(of: cache, queue: queue, x: 4, y: 0,
                                     page: 1), 0xFF)
+    }
+
+    /// Eviction copies the kept pages into a new texture without waiting,
+    /// so the next glyph goes on a fresh page the copy does not write. Both
+    /// the copied page and that glyph must survive.
+    func testEvictionKeepsAGlyphAddedRightAfter() throws {
+        let queue = try makeQueue()
+        let cache = try XCTUnwrap(makeCache(width: 9, height: 4,
+                                            queue: queue))
+        let bitmap = makeBitmap(width: 4, height: 4)
+
+        for _ in 0..<2 { XCTAssertNotNil(cache.add(bitmap)) }
+        let kept = makeBitmap(width: 4, height: 4, value: 0x40)
+        XCTAssertEqual(cache.add(kept), simd_short3(0, 0, 1))
+        XCTAssertEqual(cache.evict(preserve: 1), 1)
+
+        let marked = makeBitmap(width: 4, height: 4, value: 0xFF)
+        XCTAssertEqual(cache.add(marked), simd_short3(0, 0, 1))
+        XCTAssertEqual(cache.pagesUsed, 2)
+        XCTAssertEqual(try pixel(of: cache, queue: queue, x: 0, y: 0,
+                                 page: 0), 0x40)
+        XCTAssertEqual(try pixel(of: cache, queue: queue, x: 0, y: 0,
+                                 page: 1), 0xFF)
+    }
+
+    /// Handing back spare pages copies the page being filled, which then
+    /// fills further. A glyph added right after must survive that copy.
+    func testShrinkKeepsAGlyphAddedRightAfter() throws {
+        let queue = try makeQueue()
+        let cache = try XCTUnwrap(makeCache(width: 9, height: 4,
+                                            initialCapacity: 3,
+                                            queue: queue))
+        XCTAssertNotNil(cache.add(makeBitmap(width: 4, height: 4)))
+        XCTAssertEqual(cache.evict(preserve: 2), 0)
+        XCTAssertEqual(cache.pagesCapacity, 1)
+
+        let marked = makeBitmap(width: 4, height: 4, value: 0xFF)
+        XCTAssertEqual(cache.add(marked), simd_short3(5, 0, 0))
+        XCTAssertEqual(try pixel(of: cache, queue: queue, x: 5, y: 0,
+                                 page: 0), 0xFF)
     }
 
     func testTextureCacheRefusesToExceedHardPageLimit() throws {

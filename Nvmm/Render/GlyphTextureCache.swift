@@ -6,9 +6,11 @@
 //
 //  Each slice of the array is a cache page; glyphs are packed left to right,
 //  top to bottom, adding rows and then pages as they fill. Pages are evicted
-//  FIFO: the newest pages are kept and copied into a smaller texture, and the
-//  old texture is released. Any command buffer still referencing the old
-//  texture stays valid because the old texture is never mutated in place.
+//  FIFO: the newest pages are kept and copied into a smaller texture, filling
+//  goes on in a fresh page, and the old texture is released. The CPU never
+//  writes a page while a copy into it may be pending, since the two are not
+//  ordered. Any command buffer still referencing the old texture stays valid
+//  because the old texture is never mutated in place.
 //
 
 import Metal
@@ -103,8 +105,11 @@ final class GlyphTextureCache {
     }
 
     /// Copies pages `[begin, begin + count)` into a freshly sized texture.
+    /// `waits` blocks until the GPU has copied them. Pass it when the next
+    /// add writes into a copied page: the CPU write is not ordered against
+    /// the copy, which would land later and erase it.
     private func reallocate(newPageCount: Int, begin: Int,
-                            count: Int) -> Bool {
+                            count: Int, waits: Bool) -> Bool {
         guard let newTexture = Self.allocTexture(
             device: device, width: xSize, height: ySize,
             length: newPageCount, pixelFormat: pixelFormat,
@@ -118,6 +123,7 @@ final class GlyphTextureCache {
                   sliceCount: count, levelCount: 1)
         blit.endEncoding()
         commandBuffer.commit()
+        if waits { commandBuffer.waitUntilCompleted() }
         texture = newTexture
         pageCount = newPageCount
         return true
@@ -134,11 +140,13 @@ final class GlyphTextureCache {
         let nextPage = pageIndex + 1
         guard nextPage < maximumPages else { return nil }
 
+        // The copy needs no wait: every later add writes the new page, which
+        // the copy does not touch.
         if nextPage >= pageCount {
             let grown = Int((Double(pageCount) * growthFactor).rounded(.up))
             let newCount = min(maximumPages, max(nextPage + 1, grown))
             guard reallocate(newPageCount: newCount, begin: 0,
-                             count: pageCount) else {
+                             count: pageCount, waits: false) else {
                 return nil
             }
         }
@@ -193,9 +201,10 @@ final class GlyphTextureCache {
     }
 
     /// Evicts all but the newest `preserve` pages by copying them into a
-    /// smaller texture. Returns the number of used pages that were evicted (the
-    /// glyph manager uses to shift cached page indices), 0 if none were, or nil
-    /// when allocation or command encoding fails.
+    /// smaller texture, then fills a fresh page after them. Returns the number
+    /// of used pages that were evicted (the glyph manager uses to shift cached
+    /// page indices), 0 if none were, or nil when allocation or command
+    /// encoding fails.
     func evict(preserve: Int) -> Int? {
         if preserve == 0 {
             guard let newTexture = Self.allocTexture(
@@ -215,22 +224,28 @@ final class GlyphTextureCache {
 
         // Every page in use is worth keeping; hand back only spare capacity,
         // and only when there is some, so an equal-sized texture is never
-        // allocated and blitted for nothing.
+        // allocated and blitted for nothing. The page being filled is copied
+        // and filled further, so the copy waits.
         if preserve >= pagesUsed {
             guard pageCount > pagesUsed else { return 0 }
             guard reallocate(newPageCount: pagesUsed, begin: 0,
-                             count: pagesUsed) else {
+                             count: pagesUsed, waits: true) else {
                 return nil
             }
             return 0
         }
 
+        // Filling a fresh page, which the copy does not touch, lets the copy
+        // run without a wait. The rest of the old current page goes unused.
         let evicted = pagesUsed - preserve
-        guard reallocate(newPageCount: preserve, begin: evicted,
-                         count: preserve) else {
+        guard reallocate(newPageCount: preserve + 1, begin: evicted,
+                         count: preserve, waits: false) else {
             return nil
         }
-        pageIndex = preserve - 1
+        pageIndex = preserve
+        xUsed = 0
+        yUsed = 0
+        rowHeight = 0
         return evicted
     }
 }
