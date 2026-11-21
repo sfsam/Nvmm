@@ -1598,6 +1598,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
                 command: flags.contains(.command)),
             named: Self.namedKey(event.keyCode),
             physical: Self.physicalKey(event.keyCode),
+            keypad: Self.isKeypadKey(event.keyCode),
             capsLock: flags.contains(.capsLock),
             shiftIsEmbodied: shiftIsEmbodied,
             isRepeat: event.isARepeat)
@@ -1664,6 +1665,22 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         case kVK_ANSI_Minus:  return .minus
         case kVK_ANSI_Period: return .period
         default:              return .other
+        }
+    }
+
+    private static func isKeypadKey(_ code: UInt16) -> Bool {
+        switch Int(code) {
+        case kVK_ANSI_Keypad0, kVK_ANSI_Keypad1, kVK_ANSI_Keypad2,
+             kVK_ANSI_Keypad3, kVK_ANSI_Keypad4, kVK_ANSI_Keypad5,
+             kVK_ANSI_Keypad6, kVK_ANSI_Keypad7, kVK_ANSI_Keypad8,
+             kVK_ANSI_Keypad9, kVK_ANSI_KeypadDecimal,
+             kVK_ANSI_KeypadMultiply, kVK_ANSI_KeypadPlus,
+             kVK_ANSI_KeypadClear, kVK_ANSI_KeypadDivide,
+             kVK_ANSI_KeypadEnter, kVK_ANSI_KeypadMinus,
+             kVK_ANSI_KeypadEquals, kVK_JIS_KeypadComma:
+            return true
+        default:
+            return false
         }
     }
 

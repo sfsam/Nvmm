@@ -57,6 +57,32 @@ final class KeyInputTests: XCTestCase {
             XCTAssertEqual(routeKeyEvent(event), expected, label)
         }
 
+        // The layout's character decides when it is ASCII; otherwise the US
+        // key in the same spot does.
+        func control(_ key: String, _ physical: PhysicalKey) -> KeyboardEvent {
+            KeyboardEvent(keyCharacters: key, resolvedKeyCharacters: key,
+                          modifierKeys: mods(control: true), physical: physical)
+        }
+        let layouts: [(String, KeyboardEvent, String)] = [
+            ("Dvorak [ on the US minus key", control("[", .minus), "<C-[>"),
+            ("Dvorak minus on the US ' key", control("-", .other), "<C-_>"),
+            ("AZERTY é on the US 2 key", control("é", .digit2), "<Nul>"),
+            ("AZERTY § on the US 6 key", control("§", .digit6), "\u{1e}"),
+            ("French-PC minus on the US 6 key", control("-", .digit6), "<C-_>"),
+            ("German ß on the US minus key", control("ß", .minus), "<C-_>"),
+            ("French ) on the US minus key", control(")", .minus), "<C-)>"),
+        ]
+        for (label, event, expected) in layouts {
+            XCTAssertEqual(routeKeyEvent(event), expected, label)
+        }
+
+        // Keypad keys type the same characters but are not special cases.
+        for (key, expected) in [("2", "<C-2>"), ("6", "<C-6>"), ("-", "<C-->")] {
+            var keypad = control(key, .other)
+            keypad.keypad = true
+            XCTAssertEqual(routeKeyEvent(keypad), expected, "keypad \(key)")
+        }
+
         // Shift alongside Control disqualifies the special-case handling.
         let shifted = KeyboardEvent(modifierKeys: mods(shift: true, control: true),
                                     physical: .digit6)
@@ -257,6 +283,24 @@ final class KeyInputTests: XCTestCase {
             ("Command-period", true, false,
              KeyboardEvent(modifierKeys: mods(command: true), physical: .period),
              .forwardToKeyDown),
+            // Command-period goes by the character AppKit tests.
+            ("Dvorak v on the US period key", true, false,
+             KeyboardEvent(resolvedKeyCharacters: "v",
+                           modifierKeys: mods(command: true), physical: .period),
+             .unhandled),
+            ("Dvorak period key", true, false,
+             KeyboardEvent(resolvedKeyCharacters: ".",
+                           modifierKeys: mods(command: true)),
+             .forwardToKeyDown),
+            ("non-ASCII on the US period key", true, false,
+             KeyboardEvent(resolvedKeyCharacters: "ю",
+                           modifierKeys: mods(command: true), physical: .period),
+             .forwardToKeyDown),
+            ("Command-Shift-period types >", true, false,
+             KeyboardEvent(resolvedKeyCharacters: ">",
+                           modifierKeys: mods(shift: true, command: true),
+                           physical: .period),
+             .unhandled),
             ("plain key", true, false, KeyboardEvent(characters: "a"), .unhandled),
         ]
         for (label, isKeyDown, hasMenuEquivalent, event, expected) in cases {

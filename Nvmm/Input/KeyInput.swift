@@ -84,8 +84,22 @@ nonisolated enum NamedKey: Sendable, Equatable {
     }
 }
 
-nonisolated enum PhysicalKey: Sendable, Equatable {
-    case other, digit2, digit6, minus, period
+/// A key position that a Control or Command special case may fall back on.
+/// The raw value is the character the key types on a US layout.
+nonisolated enum PhysicalKey: String, Sendable, Equatable {
+    case other = "", digit2 = "2", digit6 = "6", minus = "-", period = "."
+}
+
+/// The symbol a key stands for in the Control and Command special cases: the
+/// layout's character when it is one ASCII scalar, otherwise the character
+/// the US key in the same spot types. So Dvorak's `[` key stays `[`, while
+/// AZERTY's `é` key counts as `2`.
+nonisolated func symbolKey(_ text: String, _ physical: PhysicalKey) -> String {
+    let scalars = text.unicodeScalars
+    if scalars.count == 1, let scalar = scalars.first, scalar.isASCII {
+        return text
+    }
+    return physical.rawValue
 }
 
 /// Appends the modifier prefix in canonical order, which makes emitted input
@@ -149,7 +163,10 @@ nonisolated struct KeyboardEvent: Sendable {
     var resolvedKeyCharacters = ""
     var modifierKeys = KeyModifiers()
     var named: NamedKey?
+    /// The key's position, used only through `symbolKey`.
     var physical: PhysicalKey = .other
+    /// Whether the key is on the numeric keypad.
+    var keypad = false
     var capsLock = false
     var shiftIsEmbodied = false
     var isRepeat = false
@@ -218,14 +235,17 @@ nonisolated func hasOnlyControl(_ value: KeyModifiers) -> Bool {
 /// result means the event produces no Neovim input.
 nonisolated func routeKeyEvent(_ event: KeyboardEvent) -> String {
     if hasOnlyControl(event.modifierKeys) {
-        if event.named == .space || event.physical == .digit2 {
-            return "<Nul>"
-        }
-        if event.physical == .digit6 {
-            return "\u{1e}"
-        }
-        if event.physical == .minus {
-            return "<C-_>"
+        if event.named == .space { return "<Nul>" }
+        // The unmodified key, which the Control path below also reads. A
+        // layout's own Control mapping is not used here either. Keypad keys
+        // type the same digits and minus, but keep their own <C-…> keys.
+        let symbol = event.keypad
+            ? "" : symbolKey(event.keyCharacters, event.physical)
+        switch symbol {
+        case "2": return "<Nul>"
+        case "6": return "\u{1e}"
+        case "-": return "<C-_>"
+        default:  break
         }
     }
 
@@ -282,9 +302,13 @@ nonisolated func arbitrateKeyEquivalent(isKeyDown: Bool,
         return .deferToAppKit
     }
 
+    // AppKit turns Command with a `.` from charactersIgnoringModifiers into
+    // cancelOperation:, whatever the key code. That field applies a layout's
+    // Command remapping (such as Dvorak - QWERTY ⌘), so match on it too.
+    let commandPeriod = mods.command &&
+        symbolKey(event.resolvedKeyCharacters, event.physical) == "."
     if (event.named == .tab && mods.control) ||
-        (event.named == .space && !mods.isEmpty) ||
-        (event.physical == .period && mods.command) {
+        (event.named == .space && !mods.isEmpty) || commandPeriod {
         return .forwardToKeyDown
     }
     return .unhandled
