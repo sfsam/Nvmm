@@ -438,14 +438,15 @@ private final class ControlConnection {
         while true {
             let count = Darwin.read(descriptor, &buffer, buffer.count)
             if count > 0 {
+                // Earlier reads held no newline, so search only this one.
+                let readStart = input.endIndex
                 input.append(buffer, count: count)
                 if input.count > CLIProtocol.maximumRequestBytes {
                     channel.error("Control request is too large.")
                     return
                 }
-                guard let newline = input.firstIndex(of: 0x0a) else {
-                    continue
-                }
+                guard let newline = input[readStart...].firstIndex(of: 0x0a)
+                else { continue }
                 guard newline == input.index(before: input.endIndex) else {
                     channel.error("Control request has trailing data.")
                     return

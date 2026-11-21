@@ -279,6 +279,56 @@ final class ControlServerTests: XCTestCase {
         XCTAssertEqual(errno, ENOENT)
     }
 
+    /// A request that arrives over several reads is found by its final
+    /// newline, and the connection ends after the response.
+    @MainActor
+    func testRequestSplitAcrossReadsIsAccepted() async throws {
+        let endpoint = try TestEndpoint()
+        defer { endpoint.remove() }
+        let server = try ControlServer(path: endpoint.socketPath) {
+            _, channel in channel.accepted(wait: false)
+        }
+        defer { server.stop() }
+
+        let line = try Self.requestLine()
+        let middle = line.count / 2
+        let descriptor = try Self.connect(to: endpoint.socketPath)
+        defer { close(descriptor) }
+        try Self.write(line[..<middle], to: descriptor)
+        try? await Task.sleep(for: .milliseconds(20))
+        try Self.write(line[middle..<(line.count - 1)], to: descriptor)
+        try? await Task.sleep(for: .milliseconds(20))
+        try Self.write(line[(line.count - 1)...], to: descriptor)
+
+        let response = try await Self.readResponseAsync(descriptor)
+        XCTAssertEqual(response, .accepted)
+        let end = try await Self.readResponseAsync(descriptor)
+        XCTAssertNil(end)
+    }
+
+    @MainActor
+    func testTrailingDataInALaterReadIsRejected() async throws {
+        let endpoint = try TestEndpoint()
+        defer { endpoint.remove() }
+        let server = try ControlServer(path: endpoint.socketPath) {
+            _, _ in XCTFail("Request with trailing data was accepted")
+        }
+        defer { server.stop() }
+
+        var line = try Self.requestLine()
+        line.append(UInt8(ascii: "x"))
+        let middle = line.count / 2
+        let descriptor = try Self.connect(to: endpoint.socketPath)
+        defer { close(descriptor) }
+        try Self.write(line[..<middle], to: descriptor)
+        try? await Task.sleep(for: .milliseconds(20))
+        try Self.write(line[middle...], to: descriptor)
+
+        let response = try await Self.readResponseAsync(descriptor)
+        XCTAssertEqual(response, CLIResponse.error(
+            "Control request has trailing data."))
+    }
+
     /// A held wait connection whose server is released without stop() is
     /// still closed, so its helper sees end-of-file.
     @MainActor
