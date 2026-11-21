@@ -289,11 +289,21 @@ spctl --assess --type execute --verbose=4 "$APP_SRC"
 step "Checking the repository"
 cd "$REPO_DIR"
 
-# Xcode archives the working tree rather than the tagged commit, so tracked
-# changes would ship code that is not in the release. Untracked files cannot
-# reach the archive without a tracked change to the project file.
-if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
-    error "The working tree has uncommitted changes."
+# Xcode archives the working tree rather than the tagged commit. The Nvmm and
+# Tools folders are synchronized with the project, so every file in them is
+# built into the app, even one that Git does not track or ignores. Xcode
+# skips .DS_Store files.
+if [ -n "$(git status --porcelain)" ]; then
+    error "The working tree has uncommitted changes or untracked files."
+    exit 1
+fi
+
+# The trailing slashes keep the pathspec from also matching Nvmm.xcodeproj.
+IGNORED_FILES="$(git status --porcelain --ignored=matching -- Nvmm/ Tools/ \
+    | grep '^!! ' | grep -v '/\.DS_Store$' || true)"
+if [ -n "$IGNORED_FILES" ]; then
+    error "Ignored files in Nvmm or Tools would be built into the app:"
+    printf "%s\n" "$IGNORED_FILES" >&2
     exit 1
 fi
 
