@@ -193,6 +193,9 @@ actor NeovimProcess {
     private var childPID: pid_t?
     private var childWaitTask: Task<Spawn.Termination, Never>?
     private var childTerminationResult: Spawn.Termination?
+    /// The handoff to the helper a login shell execs, until the child exits
+    /// or the connection closes.
+    private var handoff: LaunchHandoff?
     private var terminalTransportError: RPCTransportError?
 
     private let limits: RPCResourceLimits
@@ -306,7 +309,48 @@ actor NeovimProcess {
         guard state == .idle else {
             throw NeovimSpawnError(code: EISCONN, operation: "spawn")
         }
+        try spawnChild(path: path, argv: argv, env: env,
+                       baseEnvironment: baseEnvironment,
+                       workingDirectory: workingDirectory, handoff: nil)
+    }
 
+    /// Spawns `path`, a command that execs the nvmm-handoff helper, and
+    /// connects to the Neovim the helper becomes; see `LaunchHandoff`.
+    ///
+    /// `argv` builds the command from the path of the socket the helper
+    /// connects to. The child runs with /dev/null as stdin and stdout until
+    /// the helper receives `nvimArgv` and the RPC pipes. Requests may be
+    /// sent at once: they wait in the pipe until Neovim reads them. If the
+    /// child exits or the connection closes first, Neovim never starts, and
+    /// the connection ends.
+    /// - Throws: `NeovimSpawnError` if the socket, a pipe, or the process
+    ///   could not be created.
+    func spawnWithHandoff(
+        path: String, argv: @Sendable (String) -> [String],
+        nvimArgv: [String],
+        env: [String] = [], baseEnvironment: [String: String]? = nil,
+        workingDirectory: String? = nil
+    ) throws {
+        guard state == .idle else {
+            throw NeovimSpawnError(code: EISCONN, operation: "spawn")
+        }
+        let handoff = try LaunchHandoff()
+        do {
+            try spawnChild(path: path, argv: argv(handoff.socketPath),
+                           env: env, baseEnvironment: baseEnvironment,
+                           workingDirectory: workingDirectory,
+                           handoff: (handoff, nvimArgv))
+        } catch {
+            handoff.cancel()
+            throw error
+        }
+    }
+
+    private func spawnChild(
+        path: String, argv: [String], env: [String],
+        baseEnvironment: [String: String]?, workingDirectory: String?,
+        handoff: (server: LaunchHandoff, nvimArgv: [String])?
+    ) throws {
         let read = Spawn.openPipe()
         if read.error != 0 {
             throw NeovimSpawnError(code: read.error, operation: "pipe")
@@ -325,27 +369,50 @@ actor NeovimProcess {
             close(write.pipe.writeEnd)
             throw NeovimSpawnError(code: standardError.error, operation: "pipe")
         }
+        // Neovim's ends: it reads its stdin from the write pipe and writes its
+        // stdout to the read pipe; the parent keeps the opposite ends.
+        let childEnds = [write.pipe.readEnd, read.pipe.writeEnd]
+        let closeAll = {
+            for fd in childEnds { close(fd) }
+            close(read.pipe.readEnd)
+            close(write.pipe.writeEnd)
+            close(standardError.pipe.readEnd)
+            close(standardError.pipe.writeEnd)
+        }
 
-        // The child reads its stdin from the write pipe and writes its stdout
-        // and stderr to their read pipes; the parent keeps the opposite ends.
-        let streams = Spawn.Streams(input: write.pipe.readEnd,
-                                    output: read.pipe.writeEnd,
+        // A handoff child gets /dev/null until the helper takes the ends.
+        var streams = Spawn.Streams(input: childEnds[0], output: childEnds[1],
                                     error: standardError.pipe.writeEnd)
+        var null: Int32 = -1
+        if handoff != nil {
+            null = Darwin.open("/dev/null", O_RDWR | O_CLOEXEC)
+            if null == -1 {
+                let code = errno
+                closeAll()
+                throw NeovimSpawnError(code: code, operation: "open")
+            }
+            streams.input = null
+            streams.output = null
+        }
         let result = Spawn.spawn(path: path, argv: argv, env: env,
                                  base: baseEnvironment,
                                  workingDirectory: workingDirectory,
                                  streams: streams)
-
-        // Close the descriptors the child duplicated, whether or not it spawned.
-        close(write.pipe.readEnd)
-        close(read.pipe.writeEnd)
-        close(standardError.pipe.writeEnd)
+        if null != -1 { close(null) }
 
         if result.error != 0 {
-            close(read.pipe.readEnd)
-            close(write.pipe.writeEnd)
-            close(standardError.pipe.readEnd)
+            closeAll()
             throw NeovimSpawnError(code: result.error, operation: "spawn")
+        }
+        // Close the descriptors the child duplicated. A handoff holds
+        // Neovim's ends until the helper receives them.
+        close(standardError.pipe.writeEnd)
+        if let handoff {
+            self.handoff = handoff.server
+            handoff.server.start(childPID: result.pid,
+                                 argv: handoff.nvimArgv, pipeEnds: childEnds)
+        } else {
+            for fd in childEnds { close(fd) }
         }
 
         childPID = result.pid
@@ -469,6 +536,10 @@ actor NeovimProcess {
         childTerminationResult = termination
         childWaitTask = nil
         childPID = nil
+        // Neovim's pipe ends close unless the helper took them, so a child
+        // that exits before the handoff still gives EOF.
+        handoff?.cancel()
+        handoff = nil
     }
 
     // MARK: Requests
@@ -982,6 +1053,10 @@ actor NeovimProcess {
         }
         state = .closed
         startupPromptVisible = false
+        // A helper that has not yet connected then finds no socket and
+        // exits without starting Neovim.
+        handoff?.cancel()
+        handoff = nil
 
         let outstanding = pending
         pending.removeAll()

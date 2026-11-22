@@ -9,11 +9,13 @@
 //  (../share/nvim/runtime) unmodified:
 //
 //    Contents/MacOS/nvim          the executable (an auxiliary executable)
+//    Contents/MacOS/nvmm-handoff  the helper a login shell execs to start it
 //    Contents/lib/*.dylib         relocated libraries
 //    Contents/share/nvim/runtime  the Neovim runtime files
 //
 //  The bundled copy is the default. Settings can name another Neovim instead;
-//  `executablePath` picks the one a launch uses.
+//  `executablePath` picks the one a launch uses. A window the app opens
+//  starts it through the login shell and nvmm-handoff.
 //
 
 import Darwin
@@ -23,12 +25,13 @@ import Foundation
 nonisolated enum NeovimLaunchError: Error, Equatable {
     case invalidCustomPath(String)
     case bundledExecutableMissing
+    case handoffHelperMissing
 
     var title: String {
         switch self {
         case .invalidCustomPath:
             String(localized: "Could Not Start Neovim")
-        case .bundledExecutableMissing:
+        case .bundledExecutableMissing, .handoffHelperMissing:
             String(localized: "Nvmm Is Incomplete or Damaged")
         }
     }
@@ -44,8 +47,20 @@ nonisolated enum NeovimLaunchError: Error, Equatable {
         case .bundledExecutableMissing:
             String(localized:
                 "The bundled Neovim executable is missing. Reinstall Nvmm.")
+        case .handoffHelperMissing:
+            String(localized:
+                "The helper that starts Neovim is missing. Reinstall Nvmm.")
         }
     }
+}
+
+/// How a window starts nvim.
+nonisolated enum NeovimLaunch: Sendable, Equatable {
+    /// nvim runs directly, with `argv[0]` as its path.
+    case direct(argv: [String])
+    /// `shell` runs as a login shell and execs the helper at `helperPath`,
+    /// which becomes nvim with `nvimArgv`; see `loginShellCommand`.
+    case loginShell(shell: String, helperPath: String, nvimArgv: [String])
 }
 
 enum NeovimBundle {
@@ -94,47 +109,62 @@ enum NeovimBundle {
         return bundledPath
     }
 
-    /// The executable and argv to launch nvim with `arguments` (for example
-    /// `["--embed"]`).
+    /// How to launch nvim with `arguments` (for example `["--embed"]`).
     ///
     /// `environment` is a control request's environment, or nil for a window
     /// the app opens on its own. Any request environment — even an empty one
     /// — spawns nvim directly: a login profile would change the exact
     /// environment the request forwarded.
     ///
-    /// With nil, nvim is exec'd from the user's login shell, inheriting the
+    /// With nil, nvim is started from the user's login shell, inheriting the
     /// app environment and sourcing the login profile. Native windows
     /// therefore get the user's configured `PATH`, exports, and tools
     /// regardless of how the app was launched. `TERM` plays no part in the
-    /// choice: provenance belongs to the window-opening action.
+    /// choice: provenance belongs to the window-opening action. That launch
+    /// needs `helperPath`, the handoff helper, or nil if it is missing.
     nonisolated static func launchCommand(
         nvimPath: String, arguments: [String],
-        environment: [String: String]? = nil
-    ) -> (path: String, argv: [String]) {
-        if environment != nil {
-            return (nvimPath, [nvimPath] + arguments)
-        }
-        return loginShellCommand(shell: loginShell(),
-                                 nvimPath: nvimPath, arguments: arguments)
+        environment: [String: String]? = nil,
+        helperPath: String? = handoffHelperPath
+    ) throws(NeovimLaunchError) -> NeovimLaunch {
+        let argv = [nvimPath] + arguments
+        if environment != nil { return .direct(argv: argv) }
+        guard let helperPath else { throw .handoffHelperMissing }
+        return .loginShell(shell: loginShell(),
+                           helperPath: helperPath, nvimArgv: argv)
     }
 
-    /// The command that runs nvim as an exec'd child of `shell`, run as a login
-    /// shell. Pure so the argv construction can be tested with an injected shell.
+    /// The helper a login shell execs to become nvim, or nil if it is not
+    /// present. It sits beside nvim, not in Contents/bin, which users may
+    /// put on `PATH`.
+    nonisolated static var handoffHelperPath: String? {
+        guard let url = Bundle.main.url(
+            forAuxiliaryExecutable: "nvmm-handoff") else { return nil }
+        return isExecutablePath(url.path) ? url.path : nil
+    }
+
+    /// The argv that runs `shell` as a login shell and has it exec the
+    /// handoff helper at `helperPath`, which connects to `socketPath` to
+    /// receive nvim's argv and the RPC pipes. Pure so the argv construction
+    /// can be tested with an injected shell.
     ///
     /// argv[0] is the shell name prefixed with `-`, the convention that asks a
-    /// shell to behave as a login shell and source the login profile. `exec`
-    /// replaces the shell with nvim so no shell process lingers holding the RPC
-    /// pipes — a lingering wrapper would keep them open past `:detach` and
-    /// withhold EOF from the client.
+    /// shell to behave as a login shell and source the login profile. With
+    /// `-c`, bash (also macOS's /bin/sh) skips the profile anyway and needs
+    /// `-l`. csh and tcsh reject `-l` beside `-c`, so only bash and sh get it.
+    ///
+    /// The shell never holds the RPC pipes, so nothing the profile prints,
+    /// reads, or starts can reach them. `exec` replaces the shell with the
+    /// helper, and the helper with nvim, so nvim keeps the shell's pid and
+    /// all the state the profile set, as with a shell's own `exec nvim`.
     nonisolated static func loginShellCommand(
-        shell: String, nvimPath: String, arguments: [String]
-    ) -> (path: String, argv: [String]) {
-        var command = "exec " + spawnShellQuoteArg(nvimPath)
-        for argument in arguments {
-            command += " " + spawnShellQuoteArg(argument)
-        }
+        shell: String, helperPath: String, socketPath: String
+    ) -> [String] {
+        let command = "exec " + spawnShellQuoteArg(helperPath) + " "
+            + spawnShellQuoteArg(socketPath)
         let shellName = (shell as NSString).lastPathComponent
-        return (shell, ["-" + shellName, "-c", command])
+        let login = ["bash", "sh"].contains(shellName) ? ["-l"] : []
+        return ["-" + shellName] + login + ["-c", command]
     }
 
     /// The current user's login shell, or `/bin/sh` if it cannot be determined.

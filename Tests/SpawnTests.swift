@@ -3,7 +3,8 @@
 //  SpawnTests.swift
 //
 //  Shell-quoting coverage: it produces single-quoted words, protects every shell
-//  metacharacter, and round-trips unchanged back through /bin/sh.
+//  metacharacter, and round-trips unchanged back through /bin/sh. Also covers
+//  which descriptors and environment a spawned child receives.
 //
 
 import XCTest
@@ -75,6 +76,36 @@ final class SpawnTests: XCTestCase {
             argv: ["/bin/sh", "-c", "! [ -e /dev/fd/0 ]"],
             env: [], workingDirectory: nil, streams: Spawn.Streams())
         XCTAssertEqual(result.error, 0)
+
+        let termination = await Spawn.wait(forChild: result.pid)
+
+        XCTAssertEqual(termination, .exited(status: 0))
+    }
+
+    /// A pipe that already sits on its target fd still reaches the child.
+    /// dup2 onto the same fd would keep its close-on-exec flag, which the
+    /// spawn sets by default, and the child would find it closed. Here the
+    /// pipe's read end is moved onto fd 0 with dup2, which swaps fd 0 in
+    /// one step, so no other thread of the test host can take it between.
+    func testStreamAlreadyOnItsTargetIsKept() async throws {
+        let input = Spawn.openPipe()
+        XCTAssertEqual(input.error, 0)
+        let saved = dup(0)
+        guard saved != -1 else { return XCTFail("dup: \(errno)") }
+        XCTAssertEqual(dup2(input.pipe.readEnd, 0), 0)
+        _ = fcntl(0, F_SETFD, FD_CLOEXEC)
+        close(input.pipe.readEnd)
+
+        let result = Spawn.spawn(
+            path: "/bin/sh",
+            argv: ["/bin/sh", "-c", "read line && [ \"$line\" = kept ]"],
+            env: [], workingDirectory: nil,
+            streams: Spawn.Streams(input: 0))
+        dup2(saved, 0)
+        close(saved)
+        XCTAssertEqual(result.error, 0)
+        _ = write(input.pipe.writeEnd, "kept\n", 5)
+        close(input.pipe.writeEnd)
 
         let termination = await Spawn.wait(forChild: result.pid)
 

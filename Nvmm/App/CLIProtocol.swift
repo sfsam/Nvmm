@@ -63,7 +63,7 @@ nonisolated enum CLIProtocol {
     /// than read from `TMPDIR`. The app and the helper must agree on this
     /// path, and their environments do not: a shell can export `TMPDIR`,
     /// while an app launched from the Finder inherits none.
-    private static func userTemporaryDirectory() -> String? {
+    static func userTemporaryDirectory() -> String? {
         let capacity = confstr(_CS_DARWIN_USER_TEMP_DIR, nil, 0)
         guard capacity > 0 else { return nil }
         var buffer = [CChar](repeating: 0, count: capacity)

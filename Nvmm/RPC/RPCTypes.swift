@@ -202,7 +202,7 @@ nonisolated func pasteChunks(_ text: String, maximumBytes: Int) -> [String] {
 nonisolated struct NeovimSpawnError: Error, Sendable {
     /// The errno reported by the failing operation.
     var code: Int32
-    /// The operation that failed: "pipe", "spawn", or "connect".
+    /// The operation that failed, such as "pipe", "spawn", or "connect".
     var operation: String
     /// A human-readable description of `code`.
     var message: String { String(cString: strerror(code)) }

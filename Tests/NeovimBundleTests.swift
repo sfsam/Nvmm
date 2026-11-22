@@ -57,29 +57,41 @@ final class NeovimBundleTests: XCTestCase {
     // environment. A login shell would source the profile and change the
     // environment the request just forwarded. TERM plays no part: a valid
     // CLI environment can lack it (`env -i nvmm`). Without one, a native
-    // window starts nvim through the login shell.
-    func testLaunchCommand() {
+    // window starts nvim through the login shell and the handoff helper,
+    // which must be present. A direct launch does not need it.
+    func testLaunchCommand() throws {
         let environments: [[String: String]] = [
             ["TERM": "xterm-256color"],
             ["PATH": "/opt/project/bin:/usr/bin"],
             [:],
         ]
         for environment in environments {
-            let command = NeovimBundle.launchCommand(
-                nvimPath: "/opt/x/nvim", arguments: ["--embed"],
-                environment: environment)
-            XCTAssertEqual(command.path, "/opt/x/nvim")
-            XCTAssertEqual(command.argv, ["/opt/x/nvim", "--embed"])
+            for helperPath in [NeovimBundle.handoffHelperPath, nil] {
+                XCTAssertEqual(
+                    try NeovimBundle.launchCommand(
+                        nvimPath: "/opt/x/nvim", arguments: ["--embed"],
+                        environment: environment, helperPath: helperPath),
+                    .direct(argv: ["/opt/x/nvim", "--embed"]))
+            }
         }
 
-        let command = NeovimBundle.launchCommand(
+        // The shell is the user's.
+        guard case .loginShell(_, let helper, let argv) =
+                try NeovimBundle.launchCommand(
+                    nvimPath: "/opt/x/nvim", arguments: ["--embed"],
+                    environment: nil) else {
+            return XCTFail("expected a login-shell launch")
+        }
+        XCTAssertEqual(argv, ["/opt/x/nvim", "--embed"])
+        XCTAssertEqual(helper, NeovimBundle.handoffHelperPath)
+        // Beside nvim, off the Contents/bin that users put on PATH.
+        XCTAssertTrue(helper.hasSuffix(".app/Contents/MacOS/nvmm-handoff"))
+
+        XCTAssertThrowsError(try NeovimBundle.launchCommand(
             nvimPath: "/opt/x/nvim", arguments: ["--embed"],
-            environment: nil)
-        XCTAssertEqual(command.argv.count, 3)
-        XCTAssertTrue(command.argv.first?.hasPrefix("-") == true)
-        XCTAssertEqual(command.argv.dropFirst().first, "-c")
-        XCTAssertEqual(command.argv.last,
-                       "exec '/opt/x/nvim' '--embed'")
+            environment: nil, helperPath: nil)) {
+            XCTAssertEqual($0 as? NeovimLaunchError, .handoffHelperMissing)
+        }
     }
 
     func testStartupWorkingDirectory() {
@@ -98,28 +110,32 @@ final class NeovimBundleTests: XCTestCase {
     }
 
     func testLoginShellCommand() {
-        let command = NeovimBundle.loginShellCommand(
-            shell: "/bin/zsh", nvimPath: "/Apps/Nvmm.app/Contents/MacOS/nvim",
-            arguments: ["--embed"])
-
-        XCTAssertEqual(command.path, "/bin/zsh")
-        // argv[0] prefixed with '-' requests a login shell; -c runs the command;
-        // exec replaces the shell so no wrapper lingers on the RPC pipes.
-        XCTAssertEqual(command.argv, [
-            "-zsh", "-c",
-            "exec '/Apps/Nvmm.app/Contents/MacOS/nvim' '--embed'",
-        ])
-
-        XCTAssertEqual(NeovimBundle.loginShellCommand(
-            shell: "/opt/homebrew/bin/fish", nvimPath: "/x/nvim",
-            arguments: []).argv.first, "-fish")
-
-        // Every path and argument is single-quoted so the shell treats spaces
-        // and quotes literally.
-        XCTAssertEqual(NeovimBundle.loginShellCommand(
-            shell: "/bin/sh", nvimPath: "/Apps/My Editor/nvim",
-            arguments: ["--embed", "a b", "it's"]).argv.last,
-            "exec '/Apps/My Editor/nvim' '--embed' 'a b' 'it'\\''s'")
+        // argv[0] prefixed with '-' requests a login shell; -c runs the
+        // command; exec replaces the shell with the helper. bash and sh skip
+        // the profile under -c unless given -l; csh and tcsh reject -l beside
+        // -c, and the rest need only the '-' argv[0]. Every shell runs the
+        // same command, which names only the helper and the socket.
+        let line = "exec '/Apps/My Editor.app/Contents/MacOS/nvmm-handoff' "
+            + "'/tmp/nvmm-x/it'\\''s'"
+        let shells: [(String, [String])] = [
+            ("/bin/bash", ["-bash", "-l"]),
+            ("/bin/sh", ["-sh", "-l"]),
+            ("/bin/zsh", ["-zsh"]),
+            ("/bin/ksh", ["-ksh"]),
+            ("/bin/dash", ["-dash"]),
+            ("/opt/homebrew/bin/fish", ["-fish"]),
+            ("/bin/csh", ["-csh"]),
+            ("/bin/tcsh", ["-tcsh"]),
+            ("/opt/homebrew/bin/nu", ["-nu"]),
+        ]
+        for (shell, options) in shells {
+            XCTAssertEqual(
+                NeovimBundle.loginShellCommand(
+                    shell: shell,
+                    helperPath: "/Apps/My Editor.app/Contents/MacOS/nvmm-handoff",
+                    socketPath: "/tmp/nvmm-x/it's"),
+                options + ["-c", line], shell)
+        }
     }
 
     // A custom path is used only as given and only when it is executable; a

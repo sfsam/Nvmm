@@ -162,20 +162,25 @@ nonisolated enum Spawn {
             if code != 0 { return Result(pid: 0, error: code) }
         }
 
-        for (source, target) in [(streams.input, 0), (streams.output, 1), (streams.error, 2)] {
+        let placements: [(source: Int32, target: Int32)] =
+            [(streams.input, 0), (streams.output, 1), (streams.error, 2)]
+        for (source, target) in placements {
             let code: Int32
-            if source == -1 {
+            if source == target {
+                // dup2 onto itself keeps the default close-on-exec, which
+                // would close the stream at exec; inheriting clears it.
+                code = posix_spawn_file_actions_addinherit_np(&actions, target)
+            } else if source == -1 {
                 // Inheriting a stream means naming it, since the spawn closes
                 // what no file action claims. A descriptor already closed in
                 // this process cannot be named — the spawn would fail with
                 // EBADF — and needs no action: left unnamed it stays closed in
                 // the child, which is what inheriting it means here.
-                guard fcntl(Int32(target), F_GETFD) != -1 else { continue }
-                code = posix_spawn_file_actions_addinherit_np(
-                    &actions, Int32(target))
+                guard fcntl(target, F_GETFD) != -1 else { continue }
+                code = posix_spawn_file_actions_addinherit_np(&actions, target)
             } else {
                 code = posix_spawn_file_actions_adddup2(
-                    &actions, source, Int32(target))
+                    &actions, source, target)
             }
             if code != 0 { return Result(pid: 0, error: code) }
         }
@@ -246,6 +251,16 @@ nonisolated enum Spawn {
         case .unix(let path): return connectUnixSocket(path)
         case .tcp(let host, let port): return connectTCPSocket(host: host, port: port)
         }
+    }
+
+    /// The pid of the process at the other end of a connected Unix socket,
+    /// or nil if the kernel does not report one.
+    static func socketPeerPID(_ fd: Int32) -> pid_t? {
+        var pid: pid_t = 0
+        var length = socklen_t(MemoryLayout<pid_t>.size)
+        guard getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) == 0,
+              pid > 0 else { return nil }
+        return pid
     }
 
     private static func connectUnixSocket(_ address: String) -> (fd: Int32, error: Int32) {

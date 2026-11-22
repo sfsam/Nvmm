@@ -818,7 +818,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     /// handed to the render task — carrying the spawn arguments resolved here
     /// so the task need not touch the main actor to build them.
     private enum LaunchPlan: Sendable {
-        case spawn(path: String, argv: [String], directory: String,
+        case spawn(launch: NeovimLaunch, directory: String,
                    environment: [String: String]?)
         case connect(address: String)
     }
@@ -838,28 +838,30 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         switch source {
         case .spawn:
             let nvimPath: String
+            let launch: NeovimLaunch
             do {
                 nvimPath = try NeovimBundle.executablePath(
                     useCustom: Settings.useCustomNeovim,
                     customPath: Settings.customNeovimPath,
                     bundledPath: NeovimBundle.executableURL?.path)
+                launch = try NeovimBundle.launchCommand(
+                    nvimPath: nvimPath, arguments: neovimArguments(),
+                    environment: startupEnvironment)
             } catch {
                 Log.app.error("\(error.message, privacy: .public)")
                 resolveStartup(.failed(error.message))
-                // The fix is in Settings, so go there. It opens before this
-                // window closes, which keeps the app from quitting after its
-                // last window.
+                // A bad custom path is fixed in Settings, so go there. It
+                // opens before this window closes, which keeps the app from
+                // quitting after its last window.
+                let opensSettings =
+                    if case .invalidCustomPath = error { true } else { false }
                 presentError(error.title, detail: error.message,
-                             opensSettings: error != .bundledExecutableMissing)
+                             opensSettings: opensSettings)
                 handleDisconnect()
                 return
             }
             if Settings.useCustomNeovim { customNeovim = nvimPath }
-            let launch = NeovimBundle.launchCommand(
-                nvimPath: nvimPath, arguments: neovimArguments(),
-                environment: startupEnvironment)
-            plan = .spawn(path: launch.path, argv: launch.argv,
-                          directory: workingDirectory(),
+            plan = .spawn(launch: launch, directory: workingDirectory(),
                           environment: startupEnvironment)
         case .remote(let address):
             plan = .connect(address: address)
@@ -927,11 +929,22 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         renderTask = Task { [weak self, customNeovim] in
             do {
                 switch plan {
-                case .spawn(let path, let argv, let directory,
+                case .spawn(.direct(let argv), let directory,
                             let environment):
-                    try await process.spawn(path: path, argv: argv,
+                    try await process.spawn(path: argv[0], argv: argv,
                                             baseEnvironment: environment,
                                             workingDirectory: directory)
+                case .spawn(.loginShell(let shell, let helper, let nvimArgv),
+                            let directory, let environment):
+                    try await process.spawnWithHandoff(
+                        path: shell,
+                        argv: {
+                            NeovimBundle.loginShellCommand(
+                                shell: shell, helperPath: helper,
+                                socketPath: $0)
+                        },
+                        nvimArgv: nvimArgv, baseEnvironment: environment,
+                        workingDirectory: directory)
                 case .connect(let address):
                     try await process.connect(address)
                 }
