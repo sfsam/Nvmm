@@ -502,8 +502,13 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         let descriptor = FontManager.defaultDescriptor()
         let font = renderManager.fontManager.family(
             descriptor: descriptor, size: defaultFontSize,
-            scaleFactor: screen.backingScaleFactor)
+            scaleFactor: window.backingScaleFactor)
         gridView.setFont(font)
+        // Set before placement, which can move the window to a display with
+        // another scale.
+        gridView.backingPropertiesDidChange = { [weak self] in
+            self?.backingScaleDidChange()
+        }
 
         installGridView(in: window)
         window.animationBehavior = .none
@@ -1504,7 +1509,8 @@ final class WindowController: NSWindowController, NSWindowDelegate,
 
     /// Resizes the Neovim grid to the largest one the window now fits. Used
     /// where the layout changed under a window that cannot itself resize — in
-    /// full screen — rather than the usual way round.
+    /// full screen — or that keeps its size across a backing scale change,
+    /// rather than the usual way round.
     private func resizeGridToFitWindow() {
         guard isReady || startupInputVisible else { return }
         let size = gridView.desiredGridSize
@@ -1615,7 +1621,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             setFont(font)
             return
         }
-        guard let screen = window?.screen ?? NSScreen.main else { return }
+        guard let window else { return }
 
         let descriptor: CTFontDescriptor
         let size: CGFloat
@@ -1628,10 +1634,10 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         let wide = resolveWideFont(guifontwide, defaultSize: size)
         let font = renderManager.fontManager.family(
             descriptor: descriptor, size: size,
-            scaleFactor: screen.backingScaleFactor,
+            scaleFactor: window.backingScaleFactor,
             wideDescriptor: wide?.0, wideSize: wide?.1)
         setFont(font)
-        if window?.isMainWindow == true {
+        if window.isMainWindow {
             updateFontManagerSelection()
         }
     }
@@ -1724,22 +1730,38 @@ final class WindowController: NSWindowController, NSWindowDelegate,
 
     /// Applies a new font: the grid keeps its size in cells while the window's
     /// pixel size, resize increment, and minimum-size constraints are recomputed
-    /// from the new cell size. In full screen, where the window cannot resize,
-    /// the grid refits the window instead. Until the grid can be resized, the
-    /// window is fitted to `lastGridSize`, the size Neovim attaches with.
-    private func setFont(_ font: FontFamily) {
+    /// from the new cell size. With `keepingWindowSize`, or in full screen,
+    /// where the window cannot resize, the grid refits the window instead.
+    /// Until the grid can be resized, the window is fitted to `lastGridSize`,
+    /// the size Neovim attaches with.
+    private func setFont(_ font: FontFamily, keepingWindowSize: Bool = false) {
         gridView.setFont(font, lineSpace: currentLinespace)
         let cell = gridView.cellSize
         window?.resizeIncrements = cell
         gridMinWidthConstraint?.constant = cell.width * CGFloat(minGridColumns)
         gridMinHeightConstraint?.constant = cell.height * CGFloat(minGridRows)
         let canResizeGrid = isReady || startupInputVisible
-        if canResizeGrid, window?.styleMask.contains(.fullScreen) == true {
+        let fullScreen = window?.styleMask.contains(.fullScreen) == true
+        if canResizeGrid, fullScreen || keepingWindowSize {
             resizeGridToFitWindow()
         } else {
             resizeWindow(in: window?.screen)
         }
         saveFrame()
+    }
+
+    /// Rebuilds the font when the window's backing scale changes, as when it
+    /// moves to a display with another scale. Once the grid can be resized,
+    /// the window keeps its size, so a drag between displays is not resized
+    /// or clamped partway through. Before that, `setFont` fits the window to
+    /// `lastGridSize`, the size Neovim attaches with.
+    private func backingScaleDidChange() {
+        guard let window, let font = gridView.fontFamily,
+              font.scaleFactor != window.backingScaleFactor else { return }
+        let rescaled = renderManager.fontManager.resized(
+            font, size: font.unscaledSize,
+            scaleFactor: window.backingScaleFactor)
+        setFont(rescaled, keepingWindowSize: true)
     }
 
     /// Returns the zoom result, or nil when it crosses the inclusive 6–72

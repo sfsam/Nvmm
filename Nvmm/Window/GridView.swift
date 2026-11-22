@@ -181,6 +181,10 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     /// Reports that AppKit resolved a new appearance for this editor view.
     var effectiveAppearanceDidChange: (() -> Void)?
 
+    /// Reports a new backing scale or color space, once the drawable matches
+    /// the view's new backing size.
+    var backingPropertiesDidChange: (() -> Void)?
+
     /// Sends a mouse event to Neovim (`nvim_input_mouse`).
     var sendMouse: ((_ button: String, _ action: String, _ modifiers: String,
                      _ row: Int, _ col: Int) -> Void)?
@@ -515,6 +519,8 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     override func viewDidChangeBackingProperties() {
         clearCursorTrail()
         super.viewDidChangeBackingProperties()
+        metalLayer.drawableSize = convertToBacking(bounds.size)
+        backingPropertiesDidChange?()
         textInputGeometryDidChange()
     }
 
