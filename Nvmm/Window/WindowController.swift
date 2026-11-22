@@ -649,17 +649,17 @@ final class WindowController: NSWindowController, NSWindowDelegate,
                              frame.origin.y + frame.height - height)
         frame.size.height = height
 
-        // Width: clamp to the screen and keep the left edge on screen. Skipped
-        // across horizontally-tiled displays sharing a Space, where clamping the
-        // x origin would misplace the window.
+        // Width: clamp the grid to the screen and keep the right edge on
+        // screen. The x clamp is skipped across displays sharing a Space,
+        // where the window may span them and clamping would misplace it.
+        let maxColumns = floor((visible.width - horizontalInsets) / cell.width)
+        let columns = min(maxColumns, CGFloat(lastGridSize.width))
+        let width = cell.width * columns + horizontalInsets
         if NSScreen.screensHaveSeparateSpaces || NSScreen.screens.count == 1 {
-            let maxColumns = floor((visible.width - horizontalInsets) / cell.width)
-            let columns = min(maxColumns, CGFloat(lastGridSize.width))
-            let width = cell.width * columns + horizontalInsets
             frame.origin.x = min(frame.origin.x,
                                  visible.origin.x + visible.width - width)
-            frame.size.width = width
         }
+        frame.size.width = width
 
         window.setFrame(frame, display: true)
     }
@@ -1724,14 +1724,21 @@ final class WindowController: NSWindowController, NSWindowDelegate,
 
     /// Applies a new font: the grid keeps its size in cells while the window's
     /// pixel size, resize increment, and minimum-size constraints are recomputed
-    /// from the new cell size.
+    /// from the new cell size. In full screen, where the window cannot resize,
+    /// the grid refits the window instead. Until the grid can be resized, the
+    /// window is fitted to `lastGridSize`, the size Neovim attaches with.
     private func setFont(_ font: FontFamily) {
         gridView.setFont(font, lineSpace: currentLinespace)
         let cell = gridView.cellSize
         window?.resizeIncrements = cell
         gridMinWidthConstraint?.constant = cell.width * CGFloat(minGridColumns)
         gridMinHeightConstraint?.constant = cell.height * CGFloat(minGridRows)
-        resizeWindow(in: window?.screen)
+        let canResizeGrid = isReady || startupInputVisible
+        if canResizeGrid, window?.styleMask.contains(.fullScreen) == true {
+            resizeGridToFitWindow()
+        } else {
+            resizeWindow(in: window?.screen)
+        }
         saveFrame()
     }
 
