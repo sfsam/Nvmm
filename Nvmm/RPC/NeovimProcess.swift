@@ -196,6 +196,10 @@ actor NeovimProcess {
     /// The handoff to the helper a login shell execs, until the child exits
     /// or the connection closes.
     private var handoff: LaunchHandoff?
+    /// The process at the other end of a Unix socket, read when connecting.
+    /// A server that `:restart` started is not Nvmm's child, so this is how
+    /// it can be signalled.
+    private var socketPeerPID: pid_t?
     private var terminalTransportError: RPCTransportError?
 
     private let limits: RPCResourceLimits
@@ -437,9 +441,13 @@ actor NeovimProcess {
         guard state == .idle else {
             throw NeovimSpawnError(code: EISCONN, operation: "connect")
         }
-        let socket = Spawn.connectRPCAddress(parseRPCAddress(address))
+        let rpcAddress = parseRPCAddress(address)
+        let socket = Spawn.connectRPCAddress(rpcAddress)
         if socket.error != 0 {
             throw NeovimSpawnError(code: socket.error, operation: "connect")
+        }
+        if case .unix = rpcAddress {
+            socketPeerPID = Spawn.socketPeerPID(socket.fd)
         }
         attach(readFD: socket.fd, writeFD: socket.fd)
     }
@@ -526,6 +534,32 @@ actor NeovimProcess {
             _ = Darwin.kill(pid, SIGKILL)
         }
         return await waitTask.value
+    }
+
+    /// Terminates the server at the other end of a Unix socket, escalating
+    /// from `SIGTERM` to `SIGKILL` if the connection is still open after
+    /// `gracePeriod`. It signals only while the connection is open: the
+    /// server still holds its end then, so the pid is still that server's.
+    ///
+    /// Returns false, signalling nothing, without an open Unix socket, or if
+    /// the server cannot be signalled.
+    func terminateSocketPeer(
+        gracePeriod: Duration = .seconds(1)
+    ) async -> Bool {
+        guard state == .connected, let pid = socketPeerPID,
+              Darwin.kill(pid, SIGTERM) == 0 else {
+            return false
+        }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: gracePeriod)
+        while clock.now < deadline {
+            if state != .connected { return true }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        if state == .connected {
+            _ = Darwin.kill(pid, SIGKILL)
+        }
+        return true
     }
 
     private func recordChildTermination(

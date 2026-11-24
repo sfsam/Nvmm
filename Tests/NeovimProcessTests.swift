@@ -235,6 +235,77 @@ final class NeovimProcessTests: XCTestCase {
 
     // MARK: Controlled-peer helpers
 
+    /// A server reached by Unix socket, as one that `:restart` started, is
+    /// not Nvmm's child, so it is signalled through the socket: `SIGTERM`,
+    /// then `SIGKILL` if the connection is still open after the grace period.
+    /// Once the connection has closed, nothing is signalled.
+    func testTerminateSocketPeerSignalsTheServer() async throws {
+        for (trap, signal) in [("", SIGTERM), ("trap '' TERM; ", SIGKILL)] {
+            let path = FileManager.default.temporaryDirectory
+                .appendingPathComponent(
+                    "nvmm-\(UUID().uuidString.prefix(8)).sock").path
+            defer { unlink(path) }
+            let server = Process()
+            server.executableURL = URL(fileURLWithPath: "/bin/sh")
+            server.arguments = [
+                "-c", trap + "exec /usr/bin/nc -lU " + spawnShellQuoteArg(path),
+            ]
+            try server.run()
+            defer {
+                if server.isRunning { kill(server.processIdentifier, SIGKILL) }
+            }
+            let process = NeovimProcess()
+            // nc creates the socket file before it listens, so retry.
+            let clock = ContinuousClock()
+            let deadline = clock.now.advanced(by: .seconds(2))
+            while true {
+                do {
+                    try await process.connect(path)
+                    break
+                } catch let error as NeovimSpawnError
+                            where clock.now < deadline
+                                && [ENOENT, ECONNREFUSED].contains(error.code) {
+                    try? await Task.sleep(for: .milliseconds(10))
+                }
+            }
+
+            let signalled = await process.terminateSocketPeer(
+                gracePeriod: .milliseconds(200))
+
+            XCTAssertTrue(signalled)
+            let exitDeadline = clock.now.advanced(by: .seconds(2))
+            while server.isRunning, clock.now < exitDeadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertFalse(server.isRunning)
+            XCTAssertEqual(server.terminationReason, .uncaughtSignal)
+            XCTAssertEqual(server.terminationStatus, signal)
+            while await process.transportTermination() == nil,
+                  clock.now < exitDeadline {
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+            let again = await process.terminateSocketPeer(
+                gracePeriod: .milliseconds(1))
+            XCTAssertFalse(again)
+            await process.disconnect()
+        }
+    }
+
+    /// A socket that was not connected by address has no known peer, so
+    /// nothing is signalled.
+    func testTerminateSocketPeerSkipsAnAttachedSocket() async throws {
+        let pair = try makeSocketPair()
+        defer { close(pair.peer) }
+        let process = NeovimProcess()
+        await process.attach(readFD: pair.client, writeFD: pair.client)
+
+        let signalled = await process.terminateSocketPeer(
+            gracePeriod: .milliseconds(1))
+
+        XCTAssertFalse(signalled)
+        await process.disconnect()
+    }
+
     private func waitForFile(
         _ url: URL,
         timeout: Duration = .seconds(2)

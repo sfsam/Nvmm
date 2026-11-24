@@ -34,6 +34,7 @@ nonisolated enum WindowStartupOutcome: Sendable, Equatable {
 private struct ConnectFallback {
     let address: String
     let owned: Bool
+    let launched: Bool
     let documentPathsAreLocal: Bool
 }
 
@@ -341,6 +342,12 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     /// `:restart` the server is reached over a socket yet is still owned.
     var ownsServer = true
 
+    /// Whether Nvmm started this Neovim: it spawned it, or a Neovim it
+    /// started ran `:restart`. Only such a server is signalled on a forced
+    /// quit. A server reached by `:connect` or `--server` may be shared, or
+    /// behind a socket another process forwards, so it never is.
+    private var launchedServer = true
+
     /// Whether this window can accept a help result now.
     var canOpenHelp: Bool {
         !hasExited && isReady && process != nil
@@ -458,6 +465,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     func start(connectingTo address: String) {
         source = .remote(address: address)
         ownsServer = false
+        launchedServer = false
         documentPathsAreLocal = false
         launch()
     }
@@ -1116,6 +1124,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             connectFallback = ConnectFallback(
                 address: address,
                 owned: ownsServer,
+                launched: launchedServer,
                 documentPathsAreLocal: documentPathsAreLocal)
         }
         source = .remote(address: handoff.address)
@@ -1123,6 +1132,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         // server (closing quits it); a `:connect` attaches to a server someone
         // else runs, so it is borrowed (closing only detaches).
         ownsServer = handoff.kind == .restart
+        launchedServer = launchedServer && handoff.kind == .restart
         documentPathsAreLocal = preservedAcrossHandoff(
             documentPathsAreLocal, kind: handoff.kind)
         lastHandoffKind = handoff.kind
@@ -1149,6 +1159,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         }
         source = .remote(address: fallback.address)
         ownsServer = fallback.owned
+        launchedServer = fallback.launched
         documentPathsAreLocal = fallback.documentPathsAreLocal
         lastHandoffKind = nil
         startNeovim()
@@ -1198,11 +1209,19 @@ final class WindowController: NSWindowController, NSWindowDelegate,
 
     /// Ends a session that did not respond to its Neovim quit command. A
     /// borrowed server is detached rather than signalled.
+    ///
+    /// A server that `:restart` started is not Nvmm's child, so if Nvmm
+    /// started the session, it is signalled through its socket. An owned
+    /// server that cannot be signalled is detached.
     func forceTerminate() async {
         guard !hasExited, let process else { return }
         if ownsServer {
             expectsDisconnect = true
-            _ = await process.terminateChild()
+            if await process.terminateChild() == nil {
+                let signalled = launchedServer
+                    ? await process.terminateSocketPeer() : false
+                if !signalled { await process.disconnect() }
+            }
         } else {
             expectsDisconnect = true
             await process.disconnect()

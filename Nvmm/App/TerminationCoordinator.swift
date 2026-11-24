@@ -37,7 +37,7 @@ import Foundation
     /// immediately; the outcome is observed through `hasExited`.
     func beginQuit(force: Bool)
 
-    /// Ends a session that did not respond to `beginQuit`. An owned child is
+    /// Ends a session that did not respond to `beginQuit`. An owned server is
     /// terminated; a borrowed Neovim is only disconnected.
     func forceTerminate() async
 
