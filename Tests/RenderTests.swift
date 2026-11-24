@@ -1438,6 +1438,40 @@ final class RenderTests: XCTestCase {
         XCTAssertEqual(faded.alpha(4, 15), 0)
     }
 
+    /// A wide cell's undercurl must not be cut off: its wave swings further
+    /// than the quad's base height holds. Growing the quad must also leave
+    /// the wave's center where it was.
+    func testWideUndercurlIsNotClipped() throws {
+        try requireDevice()
+        let context = try RenderContextManager().defaultRenderContext()
+        // A 64 px cell at 2x: the wave swings 5.12 px, past the 4 px that
+        // the base 8 px quad holds on each side of its center.
+        let curl = GridView.undercurlGeometry(
+            underlineTranslate: 0, cellWidth: 64, scaleFactor: 2)
+        let uniforms = uniform_data(
+            pixel_size: SIMD2<Float>(2.0 / 64, -2.0 / 48),
+            cell_pixel_size: SIMD2<Float>(64, 48), box_line_width: 2,
+            baseline: SIMD2<Float>(0, 16),
+            cursor_position: .zero, cursor_color: 0,
+            cursor_line_width: 0, cursor_height: 48, cursor_top: 0,
+            cursor_cell_width: 1, grid_width: 1)
+        let line = line_data(
+            grid_position: .zero, color: 0xFF00_00FF,
+            ytranslate: curl.ytranslate, period: 0xFFFF,
+            thickness: curl.thickness, count: 0, style: 0)
+        let image = try render(
+            context, context.linePipeline, width: 64, height: 48,
+            uniforms: uniforms,
+            instances: makeBuffer(context.device, [line]), count: 1)
+
+        // The base quad's center is 16 + 4 = 20. The wave crosses it at the
+        // left edge, peaks 5.12 px below it at x = 8, and dips as far above
+        // it at x = 24.
+        XCTAssertGreaterThan(image.alpha(0, 20), 200, "center")
+        XCTAssertGreaterThan(image.alpha(8, 25), 200, "peak")
+        XCTAssertGreaterThan(image.alpha(24, 14), 200, "trough")
+    }
+
     /// Backgrounds must land on exact cell boundaries. Nothing else covers the
     /// background pass, and it is the one vertex function that does not work
     /// in pixels.

@@ -436,8 +436,11 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         underdashed.period = UInt16(8 * scaleFactor)
         underdashed.style = 1
 
-        undercurl = LineMetrics(ytranslate: underlineTranslate, period: 0xFFFF,
-                                 thickness: UInt16(4 * scaleFactor), style: 0)
+        let curl = Self.undercurlGeometry(
+            underlineTranslate: underlineTranslate, cellWidth: cellWidth,
+            scaleFactor: scaleFactor)
+        undercurl = LineMetrics(ytranslate: curl.ytranslate, period: 0xFFFF,
+                                 thickness: curl.thickness, style: 0)
 
         overline = LineMetrics(ytranslate: Int16(ascent), period: 0,
                                 thickness: lineThickness, style: 0)
@@ -447,6 +450,20 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         lookupController.setFontFamily(font)
         updateCompositionLayout()
         needsDisplay = true
+    }
+
+    /// The undercurl quad's offset from the baseline and its height, in
+    /// pixels. The wave (see line_fill) swings 0.08 cell widths to either
+    /// side of the quad's center, plus a 2 px soft edge. At large sizes the
+    /// quad grows to hold it, as much above as below, so the center stays.
+    nonisolated static func undercurlGeometry(
+        underlineTranslate: Int16, cellWidth: CGFloat, scaleFactor: CGFloat
+    ) -> (ytranslate: Int16, thickness: UInt16) {
+        let base = Int(4 * scaleFactor)
+        let half = Int((0.08 * cellWidth + 2).rounded(.up))
+        let thickness = max(base, 2 * half)
+        return (underlineTranslate + Int16((thickness - base) / 2),
+                UInt16(thickness))
     }
 
     /// The size of a single-width cell in the view's coordinate space.
