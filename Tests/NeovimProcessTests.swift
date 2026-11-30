@@ -63,6 +63,29 @@ final class NeovimProcessTests: XCTestCase {
             "Nvmm could not determine how Neovim exited (errno \(ECHILD)).")
     }
 
+    func testLoginShellFailureDescriptions() {
+        let lines = (1...7).map { "line \($0)" }.joined(separator: "\n")
+        XCTAssertEqual(
+            loginShellFailureDescription(LaunchFailure(
+                path: "/bin/zsh", termination: .exited(status: 3),
+                standardError: lines)),
+            "Your login shell, /bin/zsh, exited with status 3 before it "
+                + "started Neovim. Check your login profile.\n\n"
+                + "line 3\nline 4\nline 5\nline 6\nline 7")
+        XCTAssertEqual(
+            loginShellFailureDescription(LaunchFailure(
+                path: "/bin/zsh", termination: .signaled(signal: SIGKILL),
+                standardError: "")),
+            "Your login shell, /bin/zsh, was terminated by signal 9 before "
+                + "it started Neovim. Check your login profile.")
+        XCTAssertEqual(
+            loginShellFailureDescription(LaunchFailure(
+                path: "/bin/zsh", termination: .waitFailed(errno: ECHILD),
+                standardError: "")),
+            "Your login shell, /bin/zsh, ended before it started Neovim. "
+                + "Check your login profile.")
+    }
+
     func testTransportDisconnectDescriptions() {
         XCTAssertNil(transportDisconnectDescription(
             nil, ownsServer: true, expected: false))

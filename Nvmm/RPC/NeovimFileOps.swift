@@ -113,8 +113,10 @@ extension NeovimProcess {
 
     /// Whether Neovim is blocked waiting for input that only the user can
     /// give. See `parseBlockedAwaitingInput` for what the answer means, and
-    /// for why no answer reads as "not blocked".
+    /// for why no answer reads as "not blocked". A Neovim that has not
+    /// started is not asked.
     func isBlockedAwaitingInput() async -> Bool {
+        if neovimNotStarted { return false }
         return parseBlockedAwaitingInput(
             await queryBounded("nvim_get_mode", [],
                                timeout: .milliseconds(250)))

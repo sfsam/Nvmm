@@ -56,6 +56,32 @@ nonisolated func abnormalNeovimExitDescription(
     }
 }
 
+/// What to tell the user about a login shell that ended before it started
+/// Neovim: how it ended, then the last lines it wrote to standard error.
+nonisolated func loginShellFailureDescription(
+    _ failure: LaunchFailure
+) -> String {
+    let path = failure.path
+    var text = switch failure.termination {
+    case .exited(let status):
+        String(localized:
+            "Your login shell, \(path), exited with status \(status) before it started Neovim. Check your login profile.")
+    case .signaled(let signal):
+        String(localized:
+            "Your login shell, \(path), was terminated by signal \(signal) before it started Neovim. Check your login profile.")
+    case .waitFailed:
+        String(localized:
+            "Your login shell, \(path), ended before it started Neovim. Check your login profile.")
+    }
+    if !failure.standardError.isEmpty {
+        let lines = failure.standardError
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .suffix(5)
+        text += "\n\n" + lines.joined(separator: "\n")
+    }
+    return text
+}
+
 private nonisolated func localizedTransportErrorDescription(
     _ error: RPCTransportError
 ) -> String {
@@ -160,7 +186,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     // Quit state for `QuitSession`. `hasExited` becomes true once Neovim has
     // disconnected and the window has closed.
     private(set) var hasExited = false
-    private var expectsDisconnect = false
+    private(set) var expectsDisconnect = false
 
     private var renderTask: Task<Void, Never>?
     private var inputTask: Task<Void, Never>?
@@ -1018,21 +1044,44 @@ final class WindowController: NSWindowController, NSWindowDelegate,
 
             guard result.status == .success else {
                 Log.rpc.error("Neovim UI attach failed: \(result.message)")
-                if let customNeovim {
-                    self?.presentCustomNeovimFailure(
+                // A window that closed, or is quitting, has nothing to say.
+                // It closes once Neovim or the shell is gone, as
+                // `endLaunch` promises.
+                guard let self, !self.hasExited else { return }
+                var failure: LaunchFailure?
+                if !self.expectsDisconnect {
+                    failure = await process.launchFailure()
+                }
+                guard !self.hasExited else { return }
+                if self.expectsDisconnect {
+                    _ = await process.childTermination()
+                    self.handleDisconnect()
+                    return
+                }
+                if let failure {
+                    // Its standard error reaches the log once the pipe
+                    // closes.
+                    let ending = String(describing: failure.termination)
+                    Log.rpc.error(
+                        "Login shell ended: \(ending, privacy: .public)")
+                    self.presentError(
+                        String(localized: "Could Not Start Neovim"),
+                        detail: loginShellFailureDescription(failure))
+                } else if let customNeovim {
+                    self.presentCustomNeovimFailure(
                         path: customNeovim, reason: result.message)
-                } else if let address = self?.remoteAddress {
-                    self?.presentError(
+                } else if let address = self.remoteAddress {
+                    self.presentError(
                         String(localized:
                             "Connected to “\(address)”, but attaching a UI failed."),
                         detail: result.message)
                 } else {
-                    self?.presentError(
+                    self.presentError(
                         String(localized:
                             "Could Not Attach the Neovim UI"),
                         detail: result.message)
                 }
-                self?.handleDisconnect()
+                self.handleDisconnect()
                 return
             }
 
@@ -1204,7 +1253,25 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             Task { await process?.disconnect() }
             return
         }
+        // Before Neovim starts there is nothing to quit.
+        if let process, process.neovimNotStarted {
+            endLaunch(process)
+            return
+        }
         enqueue(.quit(force: force))
+    }
+
+    /// Ends a launch whose login shell is still running the profile, then
+    /// closes the window once the shell has ended, so an app that quits
+    /// next does not leave the shell running. A Neovim that started
+    /// meanwhile exits on the disconnect.
+    func endLaunch(_ process: NeovimProcess) {
+        expectsDisconnect = true
+        Task {
+            await process.disconnect()
+            _ = await process.childTermination()
+            self.handleDisconnect()
+        }
     }
 
     /// Ends a session that did not respond to its Neovim quit command. A

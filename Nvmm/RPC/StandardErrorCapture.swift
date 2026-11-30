@@ -22,7 +22,7 @@ nonisolated final class StandardErrorCapture: @unchecked Sendable {
     private let lock = NSLock()
     private var data = Data()
     private var isTruncated = false
-    private var isFinished = false
+    private var reachedEnd = false
 
     init(fileDescriptor: Int32,
          maximumBytes: Int = 65_536,
@@ -41,6 +41,12 @@ nonisolated final class StandardErrorCapture: @unchecked Sendable {
         finish()
     }
 
+    /// What has been read so far.
+    var output: Output { lock.withLock { makeOutput() } }
+
+    /// Whether the pipe has been read to its end.
+    var isFinished: Bool { lock.withLock { reachedEnd } }
+
     static func log(_ output: Output) {
         if !output.text.isEmpty {
             Log.rpc.error("Neovim stderr: \(output.text)")
@@ -57,7 +63,7 @@ nonisolated final class StandardErrorCapture: @unchecked Sendable {
         }
 
         lock.lock()
-        guard !isFinished else {
+        guard !reachedEnd else {
             lock.unlock()
             return
         }
@@ -73,16 +79,12 @@ nonisolated final class StandardErrorCapture: @unchecked Sendable {
 
     private func finish() {
         lock.lock()
-        guard !isFinished else {
+        guard !reachedEnd else {
             lock.unlock()
             return
         }
-        isFinished = true
-        var text = String(decoding: data, as: UTF8.self)
-        while text.last == "\n" || text.last == "\r" {
-            text.removeLast()
-        }
-        let output = Output(text: text, isTruncated: isTruncated)
+        reachedEnd = true
+        let output = makeOutput()
         lock.unlock()
 
         handle.readabilityHandler = nil
@@ -90,5 +92,15 @@ nonisolated final class StandardErrorCapture: @unchecked Sendable {
         if !output.text.isEmpty || output.isTruncated {
             handler(output)
         }
+    }
+
+    /// The output read so far, without trailing line breaks. The caller
+    /// holds `lock`.
+    private func makeOutput() -> Output {
+        var text = String(decoding: data, as: UTF8.self)
+        while text.last == "\n" || text.last == "\r" {
+            text.removeLast()
+        }
+        return Output(text: text, isTruncated: isTruncated)
     }
 }

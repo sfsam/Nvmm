@@ -28,6 +28,14 @@ nonisolated enum NeovimBackgroundOption: String, Sendable {
     case dark
 }
 
+/// A login shell that ended before it started Neovim: its path, how it
+/// ended, and what it wrote to standard error.
+nonisolated struct LaunchFailure: Sendable, Equatable {
+    var path: String
+    var termination: Spawn.Termination
+    var standardError: String
+}
+
 // MARK: - Inbound events
 
 /// One event delivered from the I/O queue to the actor, in wire order. A
@@ -196,6 +204,19 @@ actor NeovimProcess {
     /// The handoff to the helper a login shell execs, until the child exits
     /// or the connection closes.
     private var handoff: LaunchHandoff?
+    /// How far that handoff got, or nil for a launch without one. A lock,
+    /// not the actor, guards it, so a window can ask without waiting.
+    private nonisolated let handoffStage =
+        OSAllocatedUnfairLock<LaunchHandoff.Stage?>(initialState: nil)
+    /// Tasks waiting for the handoff to end.
+    private var handoffWaiters: [CheckedContinuation<Void, Never>] = []
+    /// Whether the handoff has ended and, if Neovim never started, the
+    /// shell has been ended too.
+    private var handoffSettled = false
+    /// The login shell a handoff launch runs.
+    private var handoffShell: String?
+    /// How that shell ended, if it exited on its own before the handoff.
+    private var shellExitBeforeHandoff: Spawn.Termination?
     /// The process at the other end of a Unix socket, read when connecting.
     /// A server that `:restart` started is not Nvmm's child, so this is how
     /// it can be signalled.
@@ -339,6 +360,7 @@ actor NeovimProcess {
             throw NeovimSpawnError(code: EISCONN, operation: "spawn")
         }
         let handoff = try LaunchHandoff()
+        handoffShell = path
         do {
             try spawnChild(path: path, argv: argv(handoff.socketPath),
                            env: env, baseEnvironment: baseEnvironment,
@@ -413,26 +435,84 @@ actor NeovimProcess {
         close(standardError.pipe.writeEnd)
         if let handoff {
             self.handoff = handoff.server
-            handoff.server.start(childPID: result.pid,
-                                 argv: handoff.nvimArgv, pipeEnds: childEnds)
+            handoffStage.withLock { $0 = .waiting }
+            handoff.server.start(
+                childPID: result.pid, argv: handoff.nvimArgv,
+                pipeEnds: childEnds
+            ) { [self, handoffStage] stage in
+                // Holding the process until the final stage keeps the
+                // shell from outliving it. The handoff then drops this.
+                handoffStage.withLock { $0 = stage }
+                if stage == .sent || stage == .abandoned {
+                    Task { await self.handoffEnded(sent: stage == .sent) }
+                }
+            }
         } else {
             for fd in childEnds { close(fd) }
         }
 
         childPID = result.pid
-        let waitTask = Task {
-            await Spawn.wait(forChild: result.pid)
-        }
-        childWaitTask = waitTask
-        Task { [weak self] in
-            let termination = await waitTask.value
+        // The exit is recorded before the task's value resolves, so a
+        // caller that awaits it then finds the exit recorded too.
+        childWaitTask = Task { [weak self] in
+            let termination = await Spawn.wait(forChild: result.pid)
             await self?.recordChildTermination(
                 termination, pid: result.pid)
+            return termination
         }
         standardErrorCapture = StandardErrorCapture(
             fileDescriptor: standardError.pipe.readEnd,
             handler: standardErrorHandler)
         attach(readFD: read.pipe.readEnd, writeFD: write.pipe.writeEnd)
+    }
+
+    /// Whether a launch through a login shell has not started Neovim: the
+    /// profile is still running, or the launch ended without it. While the
+    /// profile runs, Neovim may start at any moment, with nothing changed
+    /// in it yet.
+    nonisolated var neovimNotStarted: Bool {
+        handoffStage.withLock { $0 != nil && $0 != .sent }
+    }
+
+    /// Returns once Neovim may have started, or once the launch has ended
+    /// without it and the shell is gone: at once for a launch without a
+    /// handoff.
+    private func waitForHandoff() async {
+        guard handoffStage.withLock({ $0 != nil }), !handoffSettled
+        else { return }
+        await withCheckedContinuation { handoffWaiters.append($0) }
+    }
+
+    /// Settles the handoff. If it ended without Neovim, the shell has
+    /// nothing left to do, so it is ended first, unless it has exited
+    /// already; only then are the waiting tasks woken. Only the shell is
+    /// signalled: a command its profile is still running is left to end
+    /// on its own.
+    private func handoffEnded(sent: Bool) async {
+        if !sent, childPID != nil {
+            _ = await terminateChild()
+        }
+        handoffSettled = true
+        let waiters = handoffWaiters
+        handoffWaiters = []
+        for waiter in waiters { waiter.resume() }
+    }
+
+    /// The login shell, if it exited on its own before it started Neovim,
+    /// with what it wrote to standard error. A profile's job can hold that
+    /// pipe open, so the rest of the output is awaited only briefly.
+    func launchFailure() async -> LaunchFailure? {
+        guard let path = handoffShell,
+              let termination = shellExitBeforeHandoff else { return nil }
+        let clock = ContinuousClock()
+        let deadline = clock.now.advanced(by: .milliseconds(500))
+        while clock.now < deadline,
+              standardErrorCapture?.isFinished == false {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return LaunchFailure(
+            path: path, termination: termination,
+            standardError: standardErrorCapture?.output.text ?? "")
     }
 
     /// Connects to an existing Neovim process over a Unix or TCP socket.
@@ -570,6 +650,9 @@ actor NeovimProcess {
         childTerminationResult = termination
         childWaitTask = nil
         childPID = nil
+        if handoffStage.withLock({ $0 == .waiting }) {
+            shellExitBeforeHandoff = termination
+        }
         // Neovim's pipe ends close unless the helper took them, so a child
         // that exits before the handoff still gives EOF.
         handoff?.cancel()
@@ -818,6 +901,8 @@ actor NeovimProcess {
     /// error, timeout, or unexpected result, so a quit is never issued that
     /// could silently discard work.
     func hasUnsavedBuffers() async -> Bool {
+        // A Neovim that has not started has nothing to save.
+        if neovimNotStarted { return false }
         let expr = "len(filter(map(getbufinfo(), 'v:val.changed'), 'v:val'))"
         // Bounded: a Neovim wedged in a plugin or prompt would otherwise never
         // answer, and this runs before the quit drain's own deadline, leaving
@@ -1178,6 +1263,10 @@ extension NeovimProcess {
     /// so a session that quit when its UI disconnected still does. Only Neovim
     /// 0.13 or newer sends them, and only one that has `nvim_chan_set` gets
     /// the call.
+    ///
+    /// A launch through a login shell waits for the handoff first, with no
+    /// deadline: the deadline is for Neovim, and a login profile may take
+    /// as long as it takes. Ending the launch ends that wait.
     func uiAttach(width: Int, height: Int, options: UIOptions,
                   channelConfig: MPValue? = nil,
                   timeout: Duration = .seconds(5)) async -> UIAttachResult {
@@ -1188,6 +1277,7 @@ extension NeovimProcess {
             })
         ui = controller
 
+        await waitForHandoff()
         let deadline = ContinuousClock.now.advanced(by: timeout)
 
         let apiOutcome = await requestWaiting("nvim_get_api_info", [], until: deadline)

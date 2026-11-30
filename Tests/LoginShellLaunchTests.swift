@@ -514,6 +514,138 @@ final class LoginShellLaunchTests: XCTestCase {
         }
     }
 
+    /// A profile that ends the shell before nvim starts is reported with
+    /// the shell's status and what it wrote to standard error.
+    func testProfileExitIsReported() async throws {
+        let nvim = try await bundledNvim().path
+        for shell in Self.shells {
+            let exit = shell.syntax == .posix
+                ? "exit 3" : "exec /bin/sh -c 'exit 3'"
+            let home = try makeHome(shell, profile: [
+                "/bin/sh -c 'echo profile broke >&2'", exit,
+            ])
+            let process = try await launch(
+                shell: shell, nvim: nvim, arguments: Self.nvimOptions,
+                home: home)
+            _ = await childExit(process)
+            let failure = await process.launchFailure()
+            XCTAssertEqual(failure?.path, shell.path, shell.name)
+            XCTAssertEqual(failure?.termination, .exited(status: 3),
+                           shell.name)
+            XCTAssertEqual(failure?.standardError, "profile broke",
+                           shell.name)
+        }
+    }
+
+    /// The attach deadline starts once nvim does, so a slow profile does
+    /// not use it up. The handoff is the same in every shell.
+    func testSlowProfileLeavesTheAttachItsTime() async throws {
+        let nvim = try await bundledNvim().path
+        let shell = try XCTUnwrap(Self.shells.first)
+        let home = try makeHome(shell, profile: ["sleep 2"])
+        let process = try await launch(
+            shell: shell, nvim: nvim, arguments: Self.nvimOptions,
+            home: home)
+        let result = await process.uiAttach(
+            width: 80, height: 24, options: UIOptions(),
+            timeout: .seconds(1))
+        XCTAssertEqual(result.status, .success, result.message)
+    }
+
+    /// Before nvim starts, nothing can be unsaved and nothing awaits
+    /// input, and both are answered at once rather than timing out. Once
+    /// nvim runs, it is asked.
+    func testNothingIsUnsavedBeforeNvimStarts() async throws {
+        let nvim = try await bundledNvim().path
+        let shell = try XCTUnwrap(Self.shells.first)
+        let home = try makeHome(shell, profile: [
+            "/bin/sh -c 'while [ ! -e \"$HOME/go\" ]; "
+                + "do sleep 0.02; done'",
+        ])
+        let process = try await launch(
+            shell: shell, nvim: nvim, arguments: Self.nvimOptions,
+            home: home)
+        XCTAssertTrue(process.neovimNotStarted)
+
+        let clock = ContinuousClock()
+        let start = clock.now
+        let unsaved = await process.hasUnsavedBuffers()
+        let blocked = await process.isBlockedAwaitingInput()
+        XCTAssertFalse(unsaved, "unsaved before nvim started")
+        XCTAssertFalse(blocked, "blocked before nvim started")
+        XCTAssertLessThan(clock.now - start, .milliseconds(100))
+
+        try Data().write(to: home.appendingPathComponent("go"))
+        _ = await ask(process, "nvim_command",
+                      [.string("call setline(1, 'changed')")])
+        XCTAssertFalse(process.neovimNotStarted)
+        let changed = await process.hasUnsavedBuffers()
+        XCTAssertTrue(changed, "nvim not asked once it started")
+    }
+
+    /// A launch that ends before nvim starts ends the login shell too, so
+    /// a profile that hangs does not outlive its window. The shell was
+    /// ended, so that is not reported as a launch failure.
+    func testDisconnectDuringTheProfileEndsTheShell() async throws {
+        let nvim = try await bundledNvim().path
+        for shell in Self.shells {
+            let home = try makeHome(shell, profile: [
+                Self.recorded("sleeper", "sleep 30"),
+            ])
+            let process = try await launch(
+                shell: shell, nvim: nvim, arguments: Self.nvimOptions,
+                home: home)
+            guard await waitForFile(
+                home.appendingPathComponent("sleeper")) else {
+                XCTFail("\(shell.name): profile did not start")
+                continue
+            }
+
+            await process.disconnect()
+            let exit = await childExit(process, timeout: .seconds(3))
+            XCTAssertNotNil(exit, "\(shell.name): shell still running")
+            let failure = await process.launchFailure()
+            XCTAssertNil(failure, shell.name)
+        }
+    }
+
+    /// An attach waiting on a launch that ends before nvim starts returns
+    /// only once the shell has ended, so a window that closes then cannot
+    /// let the app quit before the shell is gone. This shell ignores
+    /// SIGTERM, so it ends only by the SIGKILL that follows. The ended
+    /// launch still has no Neovim to ask about unsaved buffers.
+    func testCancelledLaunchEndsTheShellBeforeTheAttachReturns() async throws {
+        let nvim = try await bundledNvim().path
+        let shell = try XCTUnwrap(Self.shells.first)
+        let home = try makeHome(shell, profile: [
+            "trap '' TERM", Self.recorded("sleeper", "sleep 30"),
+        ])
+        let process = try await launch(
+            shell: shell, nvim: nvim, arguments: Self.nvimOptions,
+            home: home)
+        let attach = Task {
+            await process.uiAttach(width: 80, height: 24,
+                                   options: UIOptions())
+        }
+        guard await waitForFile(
+            home.appendingPathComponent("sleeper")) else {
+            return XCTFail("profile did not start")
+        }
+
+        await process.disconnect()
+        let result = await attach.value
+        XCTAssertNotEqual(result.status, .success)
+        let exit = await process.recordedChildTermination()
+        XCTAssertEqual(exit, .signaled(signal: SIGKILL),
+                       "attach returned before the shell ended")
+
+        XCTAssertTrue(process.neovimNotStarted)
+        let unsaved = await process.hasUnsavedBuffers()
+        let blocked = await process.isBlockedAwaitingInput()
+        XCTAssertFalse(unsaved, "unsaved after the launch ended")
+        XCTAssertFalse(blocked, "blocked after the launch ended")
+    }
+
     /// A launch whose handoff helper is missing fails at once, with no nvim.
     func testMissingHelperEndsTheLaunch() async throws {
         let nvim = try await bundledNvim().path
@@ -531,8 +663,9 @@ final class LoginShellLaunchTests: XCTestCase {
         }
     }
 
-    /// A window closed while the profile runs never starts nvim once the
-    /// profile ends.
+    /// A window closed while the profile runs never starts nvim. The
+    /// shell is ended then, and one that gets to its command anyway finds
+    /// the socket gone, so the helper starts nothing.
     func testDisconnectDuringTheProfileStartsNoNvim() async throws {
         for shell in Self.shells {
             let home = try makeHome(shell, profile: [
@@ -632,6 +765,8 @@ final class LoginShellLaunchTests: XCTestCase {
             let exit = await childExit(process)
             XCTAssertNotNil(exit, shell.name)
             XCTAssertNotEqual(exit, .exited(status: 0), shell.name)
+            let failure = await process.launchFailure()
+            XCTAssertNil(failure, shell.name)
             let end = await transportEnd(process)
             XCTAssertEqual(end, .connectionClosed, shell.name)
         }

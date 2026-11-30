@@ -263,7 +263,10 @@ extension WindowController {
         // drops this UI and leaves that session's Neovim running) without
         // prompting about or quitting buffers that belong to that session.
         if !ownsServer { window?.close(); return }
-        guard let process else { return }
+        // A launch or quit already ending closes the window when it is done.
+        guard let process, !expectsDisconnect else { return }
+        // Neovim has not started, so nothing can be unsaved.
+        if process.neovimNotStarted { return endLaunch(process) }
         // Neovim blocked awaiting input answers no requests, so the
         // modified-buffer query would time out and the close would do nothing.
         // Terminal Neovim refuses to quit in this state too: report the block,
@@ -325,7 +328,11 @@ extension WindowController {
     /// which prompts for every modified buffer; otherwise only this buffer is
     /// at stake, so only it is asked about.
     private func deleteCurrentBuffer() async {
-        guard let process else { return }
+        guard let process, !expectsDisconnect else { return }
+        // Before Neovim starts, the window is all there is to close.
+        if process.neovimNotStarted {
+            return await closeAfterSavingBuffers()
+        }
         // Neovim blocked awaiting input answers no requests, so the buffer
         // query would time out into an unexplained beep. Report instead, as
         // Close Window does for the same state.

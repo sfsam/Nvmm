@@ -13,7 +13,9 @@
 //  and stdout ends attached to its last byte as SCM_RIGHTS. That byte goes
 //  after the rest is written, so only a whole message carries the ends.
 //  Nvmm closes its copies of the ends once they are sent, or when the
-//  launch ends first, so EOF still reports that nvim is gone.
+//  launch ends first, so EOF still reports that nvim is gone. Each stage the
+//  handoff reaches is reported, so the launch can tell whether nvim may
+//  have started.
 //
 
 import Darwin
@@ -21,6 +23,12 @@ import Dispatch
 import Foundation
 
 nonisolated final class LaunchHandoff: @unchecked Sendable {
+    /// How far the handoff got. `sending` comes just before the ends go
+    /// out, so the helper cannot have them while the stage is `waiting`,
+    /// and nvim may start from `sending` on. `sent` and `abandoned` are
+    /// final; after `abandoned`, nvim never starts.
+    enum Stage: Sendable { case waiting, sending, sent, abandoned }
+
     /// The socket the helper connects to.
     let socketPath: String
     private let directory: String
@@ -32,6 +40,7 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
     private var childPID: pid_t = 0
     private var message: [UInt8] = []
     private var pipeEnds: [Int32] = []
+    private var onStage: (@Sendable (Stage) -> Void)?
     private var finished = false
 
     /// Listens on a socket in a new directory that only this user can open,
@@ -78,15 +87,19 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
     }
 
     /// Waits for `childPID` to connect, then sends it `argv` and takes
-    /// ownership of `pipeEnds`, nvim's stdin and stdout.
-    func start(childPID: pid_t, argv: [String], pipeEnds: [Int32]) {
+    /// ownership of `pipeEnds`, nvim's stdin and stdout. `onStage` is
+    /// called on the handoff's queue with each later stage.
+    func start(childPID: pid_t, argv: [String], pipeEnds: [Int32],
+               onStage: @escaping @Sendable (Stage) -> Void) {
         queue.async { [self] in
             guard !finished else {
                 for fd in pipeEnds { close(fd) }
+                onStage(.abandoned)
                 return
             }
             self.childPID = childPID
             self.pipeEnds = pipeEnds
+            self.onStage = onStage
             message = argv.flatMap { Array($0.utf8) + [0] }
             let source = DispatchSource.makeReadSource(
                 fileDescriptor: listener, queue: queue)
@@ -110,9 +123,11 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
     // Nothing else holds the handoff now, so its state is safe to touch.
     deinit { finish() }
 
-    private func finish() {
+    private func finish(sent: Bool = false) {
         guard !finished else { return }
         finished = true
+        onStage?(sent ? .sent : .abandoned)
+        onStage = nil
         for fd in pipeEnds { close(fd) }
         pipeEnds = []
         message = []
@@ -140,14 +155,18 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
                 return
             }
             _ = fcntl(connection, F_SETFD, FD_CLOEXEC)
-            let isChild = Spawn.socketPeerPID(connection) == childPID
-            if isChild { send(to: connection) }
+            guard Spawn.socketPeerPID(connection) == childPID else {
+                close(connection)
+                continue
+            }
+            let sent = send(to: connection)
             close(connection)
-            if isChild { finish() }
+            finish(sent: sent)
         }
     }
 
-    private func send(to connection: Int32) {
+    /// Whether the whole message, with the ends, went out.
+    private func send(to connection: Int32) -> Bool {
         // A blocking send, bounded by a timeout, so a helper that stops
         // reading cannot hold the queue.
         _ = fcntl(connection, F_SETFL,
@@ -161,7 +180,7 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
 
         // All but the last byte first. A failure here sends no ends, and
         // the helper refuses a message without them.
-        guard var last = message.last else { return }
+        guard var last = message.last else { return false }
         let body = message.count - 1
         let wrote = message.withUnsafeBytes { bytes in
             var sent = 0
@@ -175,7 +194,7 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
             }
             return true
         }
-        guard wrote else { return }
+        guard wrote else { return false }
 
         // A cmsghdr, then the descriptors. Darwin aligns both to 4 bytes,
         // so the data starts right after the header.
@@ -196,18 +215,22 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
         }
 
         // Then the last byte, with the ends.
-        withUnsafeMutableBytes(of: &last) { byte in
+        onStage?(.sending)
+        return withUnsafeMutableBytes(of: &last) { byte in
             control.withUnsafeMutableBytes { control in
                 var vector = iovec(iov_base: byte.baseAddress, iov_len: 1)
-                withUnsafeMutablePointer(to: &vector) { vector in
+                return withUnsafeMutablePointer(to: &vector) { vector in
                     var header = msghdr(
                         msg_name: nil, msg_namelen: 0,
                         msg_iov: vector, msg_iovlen: 1,
                         msg_control: control.baseAddress,
                         msg_controllen: socklen_t(control.count),
                         msg_flags: 0)
-                    while sendmsg(connection, &header, 0) == -1,
-                          errno == EINTR {}
+                    var sent: Int
+                    repeat {
+                        sent = sendmsg(connection, &header, 0)
+                    } while sent == -1 && errno == EINTR
+                    return sent != -1
                 }
             }
         }
