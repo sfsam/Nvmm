@@ -784,11 +784,26 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     /// Re-fits the window when Neovim changed the grid size on its own — for
     /// example `:set lines`/`columns`, or a restart. A change the window itself
     /// drove (a user resize, so the new grid already matches what the window
-    /// fits) is left alone, as is any change during a live resize.
+    /// fits) is left alone, as is any change during a live resize. In full
+    /// screen the window keeps its size and Neovim is asked to fill it, which
+    /// undoes the change unless another UI on the server holds Neovim smaller.
     private func reconcileWindowSize(to gridSize: GridSize) {
         guard gridSize != lastGridSize else { return }
         lastGridSize = gridSize
-        if liveResizeDepth == 0 && gridSize != gridView.desiredGridSize {
+        guard liveResizeDepth == 0, gridSize != gridView.desiredGridSize else {
+            return
+        }
+        if window?.styleMask.contains(.fullScreen) == true {
+            // AppKit would resize a full-screen window in place, leaving it
+            // short of the screen, so Neovim is asked to fill it instead.
+            // `lastGridSize` stays at Neovim's size: when Neovim keeps that,
+            // as with a smaller UI on a shared server, the flushes that
+            // follow match it, so the request is not sent again.
+            let size = gridView.desiredGridSize
+            guard isReady || startupInputVisible,
+                  size.width >= 1, size.height >= 1 else { return }
+            enqueue(.resize(width: size.width, height: size.height))
+        } else {
             resizeWindow(in: window?.screen)
         }
     }
