@@ -4,10 +4,13 @@
 //
 //  KeyInput coverage: modifier ordering, text escaping, named-key and modified
 //  encoding, the Control-symbol special cases, the Command/Control routing path
-//  (including Shift folded into a symbol), Option as Meta, and key-equivalent
-//  arbitration. All pure value logic, driven with synthetic `KeyboardEvent`s.
+//  (including Shift folded into a symbol), the Command map for layouts that
+//  are not ASCII-capable, Option as Meta, and key-equivalent arbitration.
+//  Mostly pure value logic, driven with synthetic `KeyboardEvent`s; the
+//  Command-map lookup reads installed keyboard layouts.
 //
 
+import Carbon.HIToolbox
 import XCTest
 @testable import Nvmm
 
@@ -87,6 +90,143 @@ final class KeyInputTests: XCTestCase {
         let shifted = KeyboardEvent(modifierKeys: mods(shift: true, control: true),
                                     physical: .digit6)
         XCTAssertNotEqual(routeKeyEvent(shifted), "\u{1e}")
+    }
+
+    /// A chord on a layout that is not ASCII-capable takes its key from the
+    /// Command map when that is one printable, non-space ASCII character.
+    func testCommandMapKeyAcceptsOnlyPrintableASCII() {
+        let cases: [(String, String, String, String)] = [
+            ("Russian c key", "c", "с", "c"),
+            ("Greek q key, which types ;", "q", ";", "q"),
+            ("Greek Shift-W", "W", "΅", "W"),
+            ("key typing nothing", "z", "", "z"),
+            ("control character", "\u{1b}", "\u{f739}", "\u{f739}"),
+            ("space", " ", "x", "x"),
+            ("delete", "\u{7f}", "x", "x"),
+            ("empty", "", "ф", "ф"),
+            ("two scalars", "ab", "ф", "ф"),
+            ("non-ASCII", "é", "x", "x"),
+        ]
+        for (label, mapped, fallback, expected) in cases {
+            XCTAssertEqual(commandMapKey(mapped, fallback: fallback),
+                           expected, label)
+        }
+
+        // The keys then reach Neovim as the US chords would.
+        let russian = KeyboardEvent(keyCharacters: "c",
+                                    resolvedKeyCharacters: "c",
+                                    modifierKeys: mods(control: true))
+        XCTAssertEqual(routeKeyEvent(russian), "<C-c>")
+        let greek = KeyboardEvent(keyCharacters: "w",
+                                  resolvedKeyCharacters: "W",
+                                  modifierKeys: mods(shift: true,
+                                                     control: true))
+        XCTAssertEqual(routeKeyEvent(greek), "<C-S-w>")
+    }
+
+    /// Chord keys from a Command map, including layouts whose Command-Shift
+    /// table is the same as their Command table.
+    func testCommandMapChordKeys() {
+        typealias Keys = (key: String, resolved: String, keeps: Bool)
+        let cases: [(String, String, String?, String, String, Keys)] = [
+            ("Russian c", "c", nil, "с", "с", ("c", "c", false)),
+            ("Russian Shift-c", "c", "C", "с", "С", ("c", "C", false)),
+            ("Russian Shift-3", "3", "#", "3", "№", ("3", "#", false)),
+            // 2SetHangul's Command-Shift table does not shift: a letter is
+            // uppercased, and a symbol keeps the event's own Shift symbol.
+            ("2SetHangul Shift-c", "c", "c", "ㅊ", "ㅊ", ("c", "C", false)),
+            ("2SetHangul Shift-6", "6", "6", "6", "^", ("6", "^", false)),
+            ("2SetHangul Shift-[", "[", "[", "[", "{", ("[", "{", false)),
+            // Inuktitut's Shift-1 types 1 again: Shift is its own modifier.
+            ("Inuktitut Shift-1", "1", "1", "1", "1", ("1", "1", true)),
+            ("Keypad Clear", "\u{1b}", nil, "\u{f739}", "\u{f739}",
+             ("\u{f739}", "\u{f739}", false)),
+        ]
+        for (label, base, shifted, unmodified, resolved, expected) in cases {
+            let keys = commandMapChordKeys(base: base, shifted: shifted,
+                                           unmodified: unmodified,
+                                           resolved: resolved)
+            XCTAssertEqual(keys.key, expected.key, label)
+            XCTAssertEqual(keys.resolved, expected.resolved, label)
+            XCTAssertEqual(keys.shiftKeepsTheKey, expected.keeps, label)
+        }
+
+        // The event's own unmodified key is not built when the map has one.
+        func unused() -> String {
+            XCTFail("built the unmodified key")
+            return ""
+        }
+        XCTAssertEqual(commandMapChordKeys(base: "c", shifted: nil,
+                                           unmodified: unused(),
+                                           resolved: "с").key, "c")
+
+        // Shift kept as a modifier, and Shift folded into a symbol.
+        let shiftOne = KeyboardEvent(keyCharacters: "1",
+                                     resolvedKeyCharacters: "1",
+                                     modifierKeys: mods(shift: true,
+                                                        control: true))
+        XCTAssertEqual(routeKeyEvent(shiftOne), "<C-S-1>")
+        let caret = KeyboardEvent(keyCharacters: "6",
+                                  resolvedKeyCharacters: "^",
+                                  modifierKeys: mods(shift: true,
+                                                     control: true),
+                                  shiftIsEmbodied: true)
+        XCTAssertEqual(routeKeyEvent(caret), "<C-^>")
+    }
+
+    /// Installed layouts, read without switching the input source: which are
+    /// ASCII-capable, and what their Command maps give.
+    @MainActor
+    func testCommandMapReadsTheLayout() throws {
+        // A layout this macOS lacks skips its cases only; the rest still run.
+        var missing: Set<String> = []
+        func layout(_ name: String) -> TISInputSource? {
+            let id = "com.apple.keylayout.\(name)"
+            let filter =
+                [kTISPropertyInputSourceID as String: id] as CFDictionary
+            guard let list = TISCreateInputSourceList(filter, true)?
+                    .takeRetainedValue() as? [TISInputSource],
+                  let source = list.first else {
+                missing.insert(name)
+                return nil
+            }
+            return source
+        }
+
+        for name in ["Russian", "Greek", "Hebrew", "Devanagari", "2SetHangul"] {
+            guard let source = layout(name) else { continue }
+            XCTAssertFalse(isASCIICapable(source), name)
+        }
+        // Latin layouts, including ones whose Command map turns a letter
+        // into punctuation (Estonian ü into [), keep their own keys.
+        for name in ["US", "French", "German", "Estonian", "Dvorak"] {
+            guard let source = layout(name) else { continue }
+            XCTAssertTrue(isASCIICapable(source), name)
+        }
+
+        let cases: [(String, Int, Bool, String)] = [
+            ("Russian", kVK_ANSI_C, false, "c"),
+            ("Russian", kVK_ANSI_C, true, "C"),
+            ("Russian", kVK_ANSI_3, true, "#"),
+            ("Russian", kVK_ANSI_Period, false, "."),
+            ("Greek", kVK_ANSI_Q, false, "q"),
+            ("Greek", kVK_ANSI_W, true, "W"),
+            ("Devanagari", kVK_ANSI_Z, false, "z"),
+            ("Russian", kVK_ANSI_KeypadClear, false, "\u{1b}"),
+            // Command-Shift gives the unshifted key on these layouts.
+            ("2SetHangul", kVK_ANSI_6, true, "6"),
+            ("Ukrainian-QWERTY", kVK_ANSI_C, true, "c"),
+        ]
+        for (name, keyCode, shift, expected) in cases {
+            guard let source = layout(name) else { continue }
+            XCTAssertEqual(
+                commandMapCharacters(UInt16(keyCode), shift: shift,
+                                     in: source),
+                expected, "\(name) key \(keyCode) shift \(shift)")
+        }
+        if !missing.isEmpty {
+            throw XCTSkip("Not installed: \(missing.sorted())")
+        }
     }
 
     func testRouteKeyEvent() {
@@ -267,46 +407,54 @@ final class KeyInputTests: XCTestCase {
 
     func testKeyEquivalentArbitration() {
         let command = KeyboardEvent(modifierKeys: mods(command: true))
-        let cases: [(String, Bool, Bool, KeyboardEvent, KeyEquivalentAction)] = [
-            ("key up", false, false, command, .unhandled),
-            ("menu equivalent", true, true, command, .deferToAppKit),
+        let commandPeriodKey = KeyboardEvent(modifierKeys: mods(command: true),
+                                             physical: .period)
+        // The String is the event's own charactersIgnoringModifiers.
+        let cases: [(String, Bool, Bool, String, KeyboardEvent,
+                     KeyEquivalentAction)] = [
+            ("key up", false, false, "", command, .unhandled),
+            ("menu equivalent", true, true, "", command, .deferToAppKit),
             // Control-Command-Space opens the Character Viewer.
-            ("Character Viewer", true, false,
+            ("Character Viewer", true, false, "",
              KeyboardEvent(modifierKeys: mods(control: true, command: true),
                            named: .space), .deferToAppKit),
-            ("Control-Tab", true, false,
+            ("Control-Tab", true, false, "",
              KeyboardEvent(modifierKeys: mods(control: true), named: .tab),
              .forwardToKeyDown),
-            ("modified Space", true, false,
+            ("modified Space", true, false, "",
              KeyboardEvent(modifierKeys: mods(option: true), named: .space),
              .forwardToKeyDown),
-            ("Command-period", true, false,
-             KeyboardEvent(modifierKeys: mods(command: true), physical: .period),
+            ("Command-period", true, false, "", commandPeriodKey,
              .forwardToKeyDown),
             // Command-period goes by the character AppKit tests.
-            ("Dvorak v on the US period key", true, false,
-             KeyboardEvent(resolvedKeyCharacters: "v",
-                           modifierKeys: mods(command: true), physical: .period),
-             .unhandled),
-            ("Dvorak period key", true, false,
-             KeyboardEvent(resolvedKeyCharacters: ".",
-                           modifierKeys: mods(command: true)),
-             .forwardToKeyDown),
-            ("non-ASCII on the US period key", true, false,
-             KeyboardEvent(resolvedKeyCharacters: "ю",
-                           modifierKeys: mods(command: true), physical: .period),
-             .forwardToKeyDown),
-            ("Command-Shift-period types >", true, false,
-             KeyboardEvent(resolvedKeyCharacters: ">",
-                           modifierKeys: mods(shift: true, command: true),
+            ("Dvorak v on the US period key", true, false, "v",
+             commandPeriodKey, .unhandled),
+            ("Dvorak period key", true, false, ".", command, .forwardToKeyDown),
+            ("non-ASCII on the US period key", true, false, "ю",
+             commandPeriodKey, .forwardToKeyDown),
+            ("Command-Shift-period types >", true, false, ">",
+             KeyboardEvent(modifierKeys: mods(shift: true, command: true),
                            physical: .period),
              .unhandled),
-            ("plain key", true, false, KeyboardEvent(characters: "a"), .unhandled),
+            // A Command map does not decide it: the Russian - PC key in the
+            // US / spot types `.`, which AppKit tests, though its map gives /.
+            ("Russian - PC period on the US slash key", true, false, ".",
+             KeyboardEvent(keyCharacters: "/", resolvedKeyCharacters: "/",
+                           modifierKeys: mods(command: true)),
+             .forwardToKeyDown),
+            ("a period from the Command map alone", true, false, "б",
+             KeyboardEvent(keyCharacters: ".", resolvedKeyCharacters: ".",
+                           modifierKeys: mods(command: true)),
+             .unhandled),
+            ("plain key", true, false, "a", KeyboardEvent(characters: "a"),
+             .unhandled),
         ]
-        for (label, isKeyDown, hasMenuEquivalent, event, expected) in cases {
+        for (label, isKeyDown, hasMenuEquivalent, keyEquivalent, event,
+             expected) in cases {
             XCTAssertEqual(
                 arbitrateKeyEquivalent(isKeyDown: isKeyDown,
                                        hasEnabledMenuEquivalent: hasMenuEquivalent,
+                                       keyEquivalentCharacters: keyEquivalent,
                                        event: event),
                 expected, label)
         }

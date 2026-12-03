@@ -1542,7 +1542,9 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         }
         let action = arbitrateKeyEquivalent(
             isKeyDown: event.type == .keyDown,
-            hasEnabledMenuEquivalent: menuOwnsEvent, event: keyEvent)
+            hasEnabledMenuEquivalent: menuOwnsEvent,
+            keyEquivalentCharacters: event.charactersIgnoringModifiers ?? "",
+            event: keyEvent)
         if action == .forwardToKeyDown {
             handleKeyDown(event, keyEvent: keyEvent)
             return true
@@ -1609,23 +1611,40 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     /// Builds a normalized keyboard event from an `NSEvent`.
     private func makeKeyboardEvent(_ event: NSEvent) -> KeyboardEvent {
         let flags = event.modifierFlags
-        let resolved = event.charactersIgnoringModifiers ?? ""
+        let code = event.keyCode
+        var resolved = event.charactersIgnoringModifiers ?? ""
+        let needsUnmodified =
+            flags.contains(.command) || flags.contains(.control)
+        var unmodified = ""
+        var shiftKeepsTheKey = false
+
+        // Chords on a layout that is not ASCII-capable read its Command map.
+        if needsUnmodified, let layout = Self.commandMapLayout() {
+            let keys = commandMapChordKeys(
+                base: commandMapCharacters(code, shift: false, in: layout),
+                shifted: flags.contains(.shift)
+                    ? commandMapCharacters(code, shift: true, in: layout)
+                    : nil,
+                unmodified: Self.unmodifiedKeyCharacters(code),
+                resolved: resolved)
+            unmodified = keys.key
+            resolved = keys.resolved
+            shiftKeepsTheKey = keys.shiftKeepsTheKey
+        } else if needsUnmodified {
+            unmodified = Self.unmodifiedKeyCharacters(code)
+        }
 
         // Shift folded into a symbol (for example `^` from Shift-6) carries no
         // letter, so re-encoding S- would change the key. Detect that here.
         var shiftIsEmbodied = false
-        if flags.contains(.shift), !resolved.isEmpty {
+        if flags.contains(.shift), !resolved.isEmpty, !shiftKeepsTheKey {
             shiftIsEmbodied = resolved.rangeOfCharacter(from: .letters) == nil
         }
-
-        let needsUnmodified =
-            flags.contains(.command) || flags.contains(.control)
 
         var result = KeyboardEvent(
             keyCode: event.keyCode,
             characters: event.characters ?? "",
-            keyCharacters: needsUnmodified
-                ? Self.unmodifiedKeyCharacters(event.keyCode) : "",
+            keyCharacters: unmodified,
             resolvedKeyCharacters: resolved,
             modifierKeys: KeyModifiers(
                 shift: flags.contains(.shift),
@@ -1657,6 +1676,17 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         cgEvent.flags = []
         guard let event = NSEvent(cgEvent: cgEvent) else { return "" }
         return (event.charactersIgnoringModifiers ?? "").lowercased()
+    }
+
+    /// The current keyboard layout when it is not ASCII-capable, such as
+    /// Russian or Greek. ASCII-capable layouts, Latin ones included, return
+    /// nil and keep their own characters in chords.
+    private static func commandMapLayout() -> TISInputSource? {
+        guard let unmanaged = TISCopyCurrentKeyboardLayoutInputSource() else {
+            return nil
+        }
+        let source = unmanaged.takeRetainedValue()
+        return isASCIICapable(source) ? nil : source
     }
 
     private static func namedKey(_ code: UInt16) -> NamedKey? {
@@ -2366,4 +2396,42 @@ extension RGBColor {
             ? NSColor(displayP3Red: red, green: green, blue: blue, alpha: 1)
             : NSColor(srgbRed: red, green: green, blue: blue, alpha: 1)
     }
+}
+
+/// Whether a keyboard layout types ASCII, as Latin layouts do. A layout
+/// that does not say counts as ASCII-capable, which leaves its chords as
+/// they were.
+func isASCIICapable(_ source: TISInputSource) -> Bool {
+    guard let raw = TISGetInputSourceProperty(
+        source, kTISPropertyInputSourceIsASCIICapable) else { return true }
+    let value = Unmanaged<CFTypeRef>.fromOpaque(raw).takeUnretainedValue()
+    guard CFGetTypeID(value) == CFBooleanGetTypeID() else { return true }
+    let flag = value as! CFBoolean
+    return CFBooleanGetValue(flag)
+}
+
+/// What a key types with Command, and Shift if `shift`, held in a keyboard
+/// layout, or an empty string when the layout has no key data or the key
+/// types nothing. Dead keys give their own character rather than starting a
+/// sequence.
+func commandMapCharacters(_ keyCode: UInt16, shift: Bool,
+                          in source: TISInputSource) -> String {
+    guard let raw = TISGetInputSourceProperty(
+        source, kTISPropertyUnicodeKeyLayoutData) else { return "" }
+    let data = Unmanaged<CFData>.fromOpaque(raw).takeUnretainedValue()
+    guard CFDataGetLength(data) >= MemoryLayout<UCKeyboardLayout>.size,
+          let bytes = CFDataGetBytePtr(data) else { return "" }
+    let modifiers = (shift ? cmdKey | shiftKey : cmdKey) >> 8 & 0xFF
+    var deadKeyState: UInt32 = 0
+    var length = 0
+    var characters = [UniChar](repeating: 0, count: 4)
+    let status = bytes.withMemoryRebound(to: UCKeyboardLayout.self,
+                                         capacity: 1) { layout in
+        UCKeyTranslate(layout, keyCode, UInt16(kUCKeyActionDown),
+                       UInt32(modifiers), UInt32(LMGetKbdType()),
+                       OptionBits(kUCKeyTranslateNoDeadKeysMask),
+                       &deadKeyState, characters.count, &length, &characters)
+    }
+    guard status == noErr else { return "" }
+    return String(utf16CodeUnits: characters, count: length)
 }

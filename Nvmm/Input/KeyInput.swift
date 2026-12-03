@@ -102,6 +102,55 @@ nonisolated func symbolKey(_ text: String, _ physical: PhysicalKey) -> String {
     return physical.rawValue
 }
 
+/// A Command or Control chord's key on a layout that is not ASCII-capable,
+/// such as Russian, Greek, or Hebrew, read from what the key types with
+/// Command held. Those layouts give QWERTY keys there, as macOS shortcuts
+/// read them, so Control-с sends <C-c> and Greek Control-Shift-W sends
+/// <C-S-w> rather than <C-΅>. A mapped value that is not one printable,
+/// non-space ASCII character, such as a key's control character, keeps the
+/// layout's own `fallback`.
+nonisolated func commandMapKey(_ mapped: String,
+                               fallback: @autoclosure () -> String) -> String {
+    let scalars = mapped.unicodeScalars
+    guard scalars.count == 1, let scalar = scalars.first,
+          (0x21...0x7E).contains(scalar.value) else { return fallback() }
+    return mapped
+}
+
+/// The Shift form of a Command-map key, from what the key gives with Command
+/// and with Command-Shift. Some layouts give the same character for both;
+/// there a letter is uppercased, and any other key gives nothing, so the
+/// event's own Shift character stands.
+nonisolated func shiftedCommandMapKey(_ unshifted: String,
+                                      _ shifted: String) -> String {
+    if shifted != unshifted { return shifted }
+    let scalars = unshifted.unicodeScalars
+    if scalars.count == 1, let scalar = scalars.first, scalar.isASCII,
+       scalar.properties.isAlphabetic {
+        return unshifted.uppercased()
+    }
+    return ""
+}
+
+/// The key fields of a Command or Control chord on a layout that is not
+/// ASCII-capable. `base` and `shifted` are what the key gives with Command
+/// and, when Shift is held, with Command-Shift; `unmodified` and `resolved`
+/// are the event's own, kept where the Command map gives no ASCII key.
+/// `shiftKeepsTheKey` is set when Shift leaves the key as it was, so Shift is
+/// a modifier of its own rather than part of a symbol.
+nonisolated func commandMapChordKeys(
+    base: String, shifted: String?,
+    unmodified: @autoclosure () -> String, resolved: String
+) -> (key: String, resolved: String, shiftKeepsTheKey: Bool) {
+    let key = commandMapKey(base.lowercased(), fallback: unmodified())
+    guard let shifted else {
+        return (key, commandMapKey(base, fallback: resolved), false)
+    }
+    let resolved = commandMapKey(shiftedCommandMapKey(base, shifted),
+                                 fallback: resolved)
+    return (key, resolved, resolved == key)
+}
+
 /// Appends the modifier prefix in canonical order, which makes emitted input
 /// deterministic and easy to test.
 nonisolated func appendModifiers(_ result: inout String, _ value: KeyModifiers) {
@@ -152,14 +201,25 @@ nonisolated func encodeModified(_ text: String, _ value: KeyModifiers) -> String
 
 /// One normalized Cocoa key event: the fields `routeKeyEvent` needs, filled in
 /// by the view that receives the `NSEvent`.
+///
+/// Plain typing sends `characters`. A Command or Control chord is named by
+/// `keyCharacters`, or by `resolvedKeyCharacters` when Shift is part of a
+/// symbol, and Option as Meta by `resolvedKeyCharacters`. Those come from the
+/// layout itself, except that chords on a layout that is not ASCII-capable
+/// read its Command map. The Control-2, -6, and -minus cases and
+/// Command-period also fall back on the key's position, through `symbolKey`.
 nonisolated struct KeyboardEvent: Sendable {
     var keyCode: UInt16 = 0
     /// Cocoa's `characters`: the text the layout produces, modifiers applied.
     var characters = ""
     /// Unshifted Cocoa key identity, with modifier transformations removed.
+    /// On a layout that is not ASCII-capable, a Command or Control chord takes
+    /// it from the layout's Command map instead (see `commandMapChordKeys`).
     var keyCharacters = ""
     /// Cocoa's resolved key identity after applying Shift, but not Caps Lock,
-    /// Command, Control, or Option.
+    /// Command, Control, or Option. Command and Control chords on a layout
+    /// that is not ASCII-capable take it from the Command map, like
+    /// `keyCharacters`.
     var resolvedKeyCharacters = ""
     var modifierKeys = KeyModifiers()
     var named: NamedKey?
@@ -290,8 +350,11 @@ nonisolated enum KeyEquivalentAction: Sendable, Equatable {
 
 /// Decides how a key equivalent should be handled: left to AppKit's menu, sent
 /// on to `keyDown`, or ignored so AppKit continues its search.
+/// `keyEquivalentCharacters` is the event's own `charactersIgnoringModifiers`,
+/// which AppKit reads for Command-period, rather than a Command-map key.
 nonisolated func arbitrateKeyEquivalent(isKeyDown: Bool,
                                         hasEnabledMenuEquivalent: Bool,
+                                        keyEquivalentCharacters: String,
                                         event: KeyboardEvent) -> KeyEquivalentAction {
     if !isKeyDown { return .unhandled }
     if hasEnabledMenuEquivalent { return .deferToAppKit }
@@ -306,7 +369,7 @@ nonisolated func arbitrateKeyEquivalent(isKeyDown: Bool,
     // cancelOperation:, whatever the key code. That field applies a layout's
     // Command remapping (such as Dvorak - QWERTY ⌘), so match on it too.
     let commandPeriod = mods.command &&
-        symbolKey(event.resolvedKeyCharacters, event.physical) == "."
+        symbolKey(keyEquivalentCharacters, event.physical) == "."
     if (event.named == .tab && mods.control) ||
         (event.named == .space && !mods.isEmpty) || commandPeriod {
         return .forwardToKeyDown
