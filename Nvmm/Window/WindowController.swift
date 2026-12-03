@@ -166,6 +166,16 @@ func osAppearance(
     }
 }
 
+/// Which of the displays, given by frame, holds a window frame's top-left
+/// corner: the point placement sets and `resizeWindow` keeps fixed. Nil when
+/// no display holds it.
+nonisolated func displayHoldingTopLeft(of frame: NSRect,
+                                       in displays: [NSRect]) -> Int? {
+    // A rect leaves out its top edge, so test just below the corner.
+    let corner = NSPoint(x: frame.minX, y: frame.maxY - 1)
+    return displays.firstIndex { $0.contains(corner) }
+}
+
 final class WindowController: NSWindowController, NSWindowDelegate,
                               NSFontChanging, QuitSession {
     // MARK: - State
@@ -549,7 +559,16 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         window.resizeIncrements = gridView.cellSize
         window.initialFirstResponder = gridView
         placeWindow(window)
-        resizeWindow(in: screen)
+        // Fit the window to the display placement moved its top-left corner
+        // to. Its own screen comes second: it is still its placeholder size,
+        // which can reach mostly onto a neighbor. A corner on no display, as
+        // one dragged past a display's left edge, falls back to the display
+        // the window is on, then to the one it was created on, as when a
+        // saved display is gone. AppKit moves it on screen when it is shown.
+        let screens = NSScreen.screens
+        let placed = displayHoldingTopLeft(of: window.frame,
+                                           in: screens.map(\.frame))
+        resizeWindow(in: placed.map { screens[$0] } ?? window.screen ?? screen)
         if shouldCenter { window.center() }
 
         gridView.sendInput = { [weak self] input in
