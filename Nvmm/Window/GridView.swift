@@ -1619,11 +1619,10 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
 
         // Chords on a layout that is not ASCII-capable read its Command map.
         if needsUnmodified, let layout = Self.commandMapLayout() {
+            let map = Self.commandMap(code, shift: flags.contains(.shift),
+                                      in: layout)
             let keys = commandMapChordKeys(
-                base: commandMapCharacters(code, shift: false, in: layout),
-                shifted: flags.contains(.shift)
-                    ? commandMapCharacters(code, shift: true, in: layout)
-                    : nil,
+                base: map.base, shifted: map.shifted,
                 unmodified: Self.unmodifiedKeyCharacters(code),
                 resolved: resolved)
             unmodified = keys.key
@@ -1650,9 +1649,29 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         setOptionSides(&result, rawFlags: UInt(flags.rawValue))
         // Reads the setting only when it can matter.
         if flags.contains(.option) {
-            result.optionIsMeta = optionActsAsMeta(result, Settings.optionAsMeta)
+            let setting = Settings.optionAsMeta
+            // A Meta key reads the Command map before the Meta check, which
+            // the layout's own key can fail: Devanagari z types nothing.
+            if !needsUnmodified, result.named == nil,
+               optionSideActsAsMeta(result, setting),
+               let layout = Self.commandMapLayout() {
+                let map = Self.commandMap(code, shift: flags.contains(.shift),
+                                          in: layout)
+                result.resolvedKeyCharacters = commandMapResolvedKey(
+                    base: map.base, shifted: map.shifted, resolved: resolved)
+            }
+            result.optionIsMeta = optionActsAsMeta(result, setting)
         }
         return result
+    }
+
+    /// What a key gives with Command and, when Shift is held, with
+    /// Command-Shift.
+    private static func commandMap(
+        _ code: UInt16, shift: Bool, in layout: TISInputSource
+    ) -> (base: String, shifted: String?) {
+        (commandMapCharacters(code, shift: false, in: layout),
+         shift ? commandMapCharacters(code, shift: true, in: layout) : nil)
     }
 
     /// The unshifted, layout-resolved characters for a key code, obtained from

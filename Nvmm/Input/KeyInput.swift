@@ -102,11 +102,11 @@ nonisolated func symbolKey(_ text: String, _ physical: PhysicalKey) -> String {
     return physical.rawValue
 }
 
-/// A Command or Control chord's key on a layout that is not ASCII-capable,
-/// such as Russian, Greek, or Hebrew, read from what the key types with
-/// Command held. Those layouts give QWERTY keys there, as macOS shortcuts
-/// read them, so Control-с sends <C-c> and Greek Control-Shift-W sends
-/// <C-S-w> rather than <C-΅>. A mapped value that is not one printable,
+/// A Command, Control, or Meta chord's key on a layout that is not
+/// ASCII-capable, such as Russian, Greek, or Hebrew, read from what the key
+/// types with Command held. Those layouts give QWERTY keys there, as macOS
+/// shortcuts read them, so Control-с sends <C-c> and Greek Control-Shift-W
+/// sends <C-S-w> rather than <C-΅>. A mapped value that is not one printable,
 /// non-space ASCII character, such as a key's control character, keeps the
 /// layout's own `fallback`.
 nonisolated func commandMapKey(_ mapped: String,
@@ -140,12 +140,18 @@ nonisolated func commandMapChordKeys(
     base: String, shifted: String?,
     unmodified: @autoclosure () -> String, resolved: String
 ) -> (key: String, resolved: String) {
-    let key = commandMapKey(base.lowercased(), fallback: unmodified())
-    guard let shifted else {
-        return (key, commandMapKey(base, fallback: resolved))
-    }
-    return (key, commandMapKey(shiftedCommandMapKey(base, shifted),
-                               fallback: resolved))
+    (commandMapKey(base.lowercased(), fallback: unmodified()),
+     commandMapResolvedKey(base: base, shifted: shifted, resolved: resolved))
+}
+
+/// The Shift-applied key of a chord on a layout that is not ASCII-capable,
+/// from the Command map as in `commandMapChordKeys`. A Meta chord needs only
+/// this one.
+nonisolated func commandMapResolvedKey(base: String, shifted: String?,
+                                       resolved: String) -> String {
+    guard let shifted else { return commandMapKey(base, fallback: resolved) }
+    return commandMapKey(shiftedCommandMapKey(base, shifted),
+                         fallback: resolved)
 }
 
 /// Whether a Command or Control chord's Shift is already in its symbol, as
@@ -213,9 +219,10 @@ nonisolated func encodeModified(_ text: String, _ value: KeyModifiers) -> String
 /// Plain typing sends `characters`. A Command or Control chord is named by
 /// `keyCharacters`, or by `resolvedKeyCharacters` when Shift is part of a
 /// symbol, and Option as Meta by `resolvedKeyCharacters`. Those come from the
-/// layout itself, except that chords on a layout that is not ASCII-capable
-/// read its Command map. The Control-2, -6, and -minus cases and
-/// Command-period also fall back on the key's position, through `symbolKey`.
+/// layout itself, except that Command, Control, and Meta chords on a layout
+/// that is not ASCII-capable read its Command map. The Control-2, -6, and
+/// -minus cases and Command-period also fall back on the key's position,
+/// through `symbolKey`.
 nonisolated struct KeyboardEvent: Sendable {
     var keyCode: UInt16 = 0
     /// Cocoa's `characters`: the text the layout produces, modifiers applied.
@@ -227,7 +234,7 @@ nonisolated struct KeyboardEvent: Sendable {
     /// Cocoa's resolved key identity after applying Shift, but not Caps Lock,
     /// Command, Control, or Option. Command and Control chords on a layout
     /// that is not ASCII-capable take it from the Command map, like
-    /// `keyCharacters`.
+    /// `keyCharacters`, and so do Option chords whose Option key is Meta.
     var resolvedKeyCharacters = ""
     var modifierKeys = KeyModifiers()
     var named: NamedKey?
@@ -255,9 +262,20 @@ nonisolated func setOptionSides(_ event: inout KeyboardEvent, rawFlags: UInt) {
     event.rightOption = (rawFlags & rightOptionFlag) == rightOptionFlag
 }
 
-/// Whether a held Option key acts as Meta under the setting. With one side
+/// Whether the held Option key is one the setting makes Meta. With one side
 /// chosen, the other Option key still types the layout's characters. An
 /// Option press that names no side counts as the left key.
+nonisolated func optionSideActsAsMeta(_ event: KeyboardEvent,
+                                      _ setting: OptionAsMeta) -> Bool {
+    switch setting {
+    case .off:   return false
+    case .left:  return event.leftOption || !event.rightOption
+    case .right: return event.rightOption
+    case .both:  return true
+    }
+}
+
+/// Whether a held Option key acts as Meta under the setting.
 ///
 /// Only Option chords that would otherwise type text qualify: Space, and keys
 /// whose Shift-applied character can be written as `<M-…>`. Command, Control,
@@ -271,12 +289,7 @@ nonisolated func optionActsAsMeta(_ event: KeyboardEvent,
     } else if !isMetaKeyCharacter(event.resolvedKeyCharacters) {
         return false
     }
-    switch setting {
-    case .off:   return false
-    case .left:  return event.leftOption || !event.rightOption
-    case .right: return event.rightOption
-    case .both:  return true
-    }
+    return optionSideActsAsMeta(event, setting)
 }
 
 /// Whether text is one printable code point for `<M-…>`. Neovim keeps only

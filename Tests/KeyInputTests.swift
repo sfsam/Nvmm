@@ -347,6 +347,43 @@ final class KeyInputTests: XCTestCase {
         XCTAssertTrue(optionActsAsMeta(option, .left))
         XCTAssertFalse(optionActsAsMeta(option, .right))
         XCTAssertTrue(optionActsAsMeta(option, .both))
+
+        // The side alone, whatever the key: the Command map is read first
+        // for a key that, as the layout types it, Meta cannot name.
+        var nothing = left
+        nothing.resolvedKeyCharacters = ""
+        XCTAssertTrue(optionSideActsAsMeta(nothing, .left))
+        XCTAssertFalse(optionActsAsMeta(nothing, .left))
+        XCTAssertFalse(optionSideActsAsMeta(nothing, .right))
+        XCTAssertFalse(optionSideActsAsMeta(nothing, .off))
+    }
+
+    /// Meta chords on a layout that is not ASCII-capable read the Command
+    /// map, as Command and Control chords do.
+    func testMetaKeyFromTheCommandMap() {
+        let cases: [(String, String, String?, String, String)] = [
+            ("Russian j", "j", nil, "о", "j"),
+            ("Russian Shift-j", "j", "J", "О", "J"),
+            // Two scalars, a letter and a combining dot, as typed.
+            ("Hebrew Shift-a", "a", "A", "\u{5e9}\u{5c1}", "A"),
+            // Types nothing without the map.
+            ("Devanagari z", "z", nil, "", "z"),
+            // The Command-Shift table does not shift here.
+            ("2SetHangul Shift-6", "6", "6", "^", "^"),
+            ("no ASCII key in the map", "\u{1b}", nil, "ф", "ф"),
+        ]
+        let option = mods(option: true)
+        let shiftOption = mods(shift: true, option: true)
+        for (label, base, shifted, resolved, expected) in cases {
+            let key = commandMapResolvedKey(base: base, shifted: shifted,
+                                            resolved: resolved)
+            XCTAssertEqual(key, expected, label)
+            var event = KeyboardEvent(
+                resolvedKeyCharacters: key,
+                modifierKeys: shifted == nil ? option : shiftOption)
+            event.optionIsMeta = optionActsAsMeta(event, .both)
+            XCTAssertEqual(routeKeyEvent(event), "<M-\(expected)>", label)
+        }
     }
 
     func testOptionAsMetaKeys() {
