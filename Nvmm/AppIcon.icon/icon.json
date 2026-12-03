@@ -7,20 +7,17 @@
     },
     {
       "appearance" : "dark",
-      "value" : {
-        "solid" : "extended-gray:0.19936,1.00000"
-      }
+      "value" : "system-dark"
     }
   ],
   "groups" : [
     {
       "layers" : [
         {
-          "glass" : false,
           "image-name" : "N.svg",
           "name" : "N",
           "position" : {
-            "scale" : 1.9,
+            "scale" : 2,
             "translation-in-points" : [
               0,
               0
@@ -32,9 +29,10 @@
         "kind" : "neutral",
         "opacity" : 0.5
       },
+      "specular" : false,
       "translucency" : {
-        "enabled" : true,
-        "value" : 0.5
+        "enabled" : false,
+        "value" : 0.3
       }
     }
   ],

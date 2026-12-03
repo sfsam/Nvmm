@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg width="512px" height="512px" viewBox="0 0 512 512" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
     <title>N</title>
-    <g id="N" stroke="none" stroke-width="1" fill="none" fill-rule="evenodd">
-        <polygon id="P" fill="#367E3C" points="133 192 308 431 379 320 204 80"></polygon>
-        <polygon id="Q" fill-opacity="0.7" fill="#000000" points="129 177 232 137 307 222 314 223 392 329 366 343 245 177 129 227"></polygon>
-        <polygon id="R" fill="#51BC59" points="88 411 88 130 204 80 379 320 308 350 308 150 424 100 424 381 308 431 133 192 204 161 204 361"></polygon>
+    <g id="N" stroke="none" fill="none" fill-rule="evenodd">
+        <polygon id="e" fill="#51BC59" points="224 90 310.68 216.12 318 150 434 100 424 381 288 421 201.319 294.879 194 361 78 411 88 130"></polygon>
+        <polygon id="d" fill="#367E3C" points="219.421 131.345 201.319 294.879 110.868 163.272"></polygon>
+        <polygon id="c" fill="#1B3F1E" points="219.421 131.345 217.131 152.018 122.302 179.909 110.868 163.272"></polygon>
+        <polygon id="b" fill="#367E3C" points="310.68 216.12 401.131 347.726 292.576 379.653"></polygon>
+        <polygon id="a" fill="#1B3F1E" points="310.68 216.12 401.131 347.726 387.095 351.854 308.339 237.264"></polygon>
     </g>
 </svg>
