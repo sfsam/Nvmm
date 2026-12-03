@@ -136,19 +136,27 @@ nonisolated func shiftedCommandMapKey(_ unshifted: String,
 /// ASCII-capable. `base` and `shifted` are what the key gives with Command
 /// and, when Shift is held, with Command-Shift; `unmodified` and `resolved`
 /// are the event's own, kept where the Command map gives no ASCII key.
-/// `shiftKeepsTheKey` is set when Shift leaves the key as it was, so Shift is
-/// a modifier of its own rather than part of a symbol.
 nonisolated func commandMapChordKeys(
     base: String, shifted: String?,
     unmodified: @autoclosure () -> String, resolved: String
-) -> (key: String, resolved: String, shiftKeepsTheKey: Bool) {
+) -> (key: String, resolved: String) {
     let key = commandMapKey(base.lowercased(), fallback: unmodified())
     guard let shifted else {
-        return (key, commandMapKey(base, fallback: resolved), false)
+        return (key, commandMapKey(base, fallback: resolved))
     }
-    let resolved = commandMapKey(shiftedCommandMapKey(base, shifted),
-                                 fallback: resolved)
-    return (key, resolved, resolved == key)
+    return (key, commandMapKey(shiftedCommandMapKey(base, shifted),
+                               fallback: resolved))
+}
+
+/// Whether a Command or Control chord's Shift is already in its symbol, as
+/// in `^` from Shift-6, so encoding S- again would change the key. A symbol
+/// with a letter keeps S-, and so does a key that Shift leaves as it was,
+/// such as a keypad digit.
+nonisolated func shiftIsEmbodied(_ event: KeyboardEvent) -> Bool {
+    let resolved = event.resolvedKeyCharacters
+    return event.modifierKeys.shift && !resolved.isEmpty &&
+        resolved != event.keyCharacters &&
+        resolved.rangeOfCharacter(from: .letters) == nil
 }
 
 /// Appends the modifier prefix in canonical order, which makes emitted input
@@ -228,7 +236,6 @@ nonisolated struct KeyboardEvent: Sendable {
     /// Whether the key is on the numeric keypad.
     var keypad = false
     var capsLock = false
-    var shiftIsEmbodied = false
     var isRepeat = false
     var leftOption = false
     var rightOption = false
@@ -322,7 +329,7 @@ nonisolated func routeKeyEvent(_ event: KeyboardEvent) -> String {
     if event.modifierKeys.command || event.modifierKeys.control {
         var encodedModifiers = event.modifierKeys
         var key = event.keyCharacters
-        if event.shiftIsEmbodied {
+        if shiftIsEmbodied(event) {
             // Shift-produced punctuation (for example `^` from Shift-6) already
             // carries Shift in the symbol. Encoding S- again changes its key.
             encodedModifiers.shift = false

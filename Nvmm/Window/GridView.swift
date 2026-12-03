@@ -1616,7 +1616,6 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         let needsUnmodified =
             flags.contains(.command) || flags.contains(.control)
         var unmodified = ""
-        var shiftKeepsTheKey = false
 
         // Chords on a layout that is not ASCII-capable read its Command map.
         if needsUnmodified, let layout = Self.commandMapLayout() {
@@ -1629,16 +1628,8 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
                 resolved: resolved)
             unmodified = keys.key
             resolved = keys.resolved
-            shiftKeepsTheKey = keys.shiftKeepsTheKey
         } else if needsUnmodified {
             unmodified = Self.unmodifiedKeyCharacters(code)
-        }
-
-        // Shift folded into a symbol (for example `^` from Shift-6) carries no
-        // letter, so re-encoding S- would change the key. Detect that here.
-        var shiftIsEmbodied = false
-        if flags.contains(.shift), !resolved.isEmpty, !shiftKeepsTheKey {
-            shiftIsEmbodied = resolved.rangeOfCharacter(from: .letters) == nil
         }
 
         var result = KeyboardEvent(
@@ -1655,7 +1646,6 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             physical: Self.physicalKey(event.keyCode),
             keypad: Self.isKeypadKey(event.keyCode),
             capsLock: flags.contains(.capsLock),
-            shiftIsEmbodied: shiftIsEmbodied,
             isRepeat: event.isARepeat)
         setOptionSides(&result, rawFlags: UInt(flags.rawValue))
         // Reads the setting only when it can matter.

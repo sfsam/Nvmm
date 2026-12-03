@@ -127,20 +127,20 @@ final class KeyInputTests: XCTestCase {
     /// Chord keys from a Command map, including layouts whose Command-Shift
     /// table is the same as their Command table.
     func testCommandMapChordKeys() {
-        typealias Keys = (key: String, resolved: String, keeps: Bool)
+        typealias Keys = (key: String, resolved: String)
         let cases: [(String, String, String?, String, String, Keys)] = [
-            ("Russian c", "c", nil, "с", "с", ("c", "c", false)),
-            ("Russian Shift-c", "c", "C", "с", "С", ("c", "C", false)),
-            ("Russian Shift-3", "3", "#", "3", "№", ("3", "#", false)),
+            ("Russian c", "c", nil, "с", "с", ("c", "c")),
+            ("Russian Shift-c", "c", "C", "с", "С", ("c", "C")),
+            ("Russian Shift-3", "3", "#", "3", "№", ("3", "#")),
             // 2SetHangul's Command-Shift table does not shift: a letter is
             // uppercased, and a symbol keeps the event's own Shift symbol.
-            ("2SetHangul Shift-c", "c", "c", "ㅊ", "ㅊ", ("c", "C", false)),
-            ("2SetHangul Shift-6", "6", "6", "6", "^", ("6", "^", false)),
-            ("2SetHangul Shift-[", "[", "[", "[", "{", ("[", "{", false)),
-            // Inuktitut's Shift-1 types 1 again: Shift is its own modifier.
-            ("Inuktitut Shift-1", "1", "1", "1", "1", ("1", "1", true)),
+            ("2SetHangul Shift-c", "c", "c", "ㅊ", "ㅊ", ("c", "C")),
+            ("2SetHangul Shift-6", "6", "6", "6", "^", ("6", "^")),
+            ("2SetHangul Shift-[", "[", "[", "[", "{", ("[", "{")),
+            // Inuktitut's Shift-1 types 1 again.
+            ("Inuktitut Shift-1", "1", "1", "1", "1", ("1", "1")),
             ("Keypad Clear", "\u{1b}", nil, "\u{f739}", "\u{f739}",
-             ("\u{f739}", "\u{f739}", false)),
+             ("\u{f739}", "\u{f739}")),
         ]
         for (label, base, shifted, unmodified, resolved, expected) in cases {
             let keys = commandMapChordKeys(base: base, shifted: shifted,
@@ -148,7 +148,6 @@ final class KeyInputTests: XCTestCase {
                                            resolved: resolved)
             XCTAssertEqual(keys.key, expected.key, label)
             XCTAssertEqual(keys.resolved, expected.resolved, label)
-            XCTAssertEqual(keys.shiftKeepsTheKey, expected.keeps, label)
         }
 
         // The event's own unmodified key is not built when the map has one.
@@ -169,9 +168,33 @@ final class KeyInputTests: XCTestCase {
         let caret = KeyboardEvent(keyCharacters: "6",
                                   resolvedKeyCharacters: "^",
                                   modifierKeys: mods(shift: true,
-                                                     control: true),
-                                  shiftIsEmbodied: true)
+                                                     control: true))
         XCTAssertEqual(routeKeyEvent(caret), "<C-^>")
+    }
+
+    /// Shift is dropped only when it made a symbol with no letter, one the
+    /// key does not type without it.
+    func testShiftIsEmbodied() {
+        let shiftControl = mods(shift: true, control: true)
+        let shiftCommand = mods(shift: true, command: true)
+        let cases: [(String, String, String, KeyModifiers, Bool, String)] = [
+            ("Shift-6 types ^", "6", "^", shiftControl, true, "<C-^>"),
+            ("Shift-2 types @", "2", "@", shiftCommand, true, "<D-@>"),
+            ("Russian Shift-3", "3", "#", shiftControl, true, "<C-#>"),
+            ("Shift-c types C", "c", "C", shiftControl, false, "<C-S-c>"),
+            // Shift leaves these as they were, so S- stays.
+            ("keypad 2", "2", "2", shiftControl, false, "<C-S-2>"),
+            ("keypad *", "*", "*", shiftCommand, false, "<S-D-*>"),
+            ("Vietnamese `", "`", "`", shiftControl, false, "<C-S-`>"),
+            ("no Shift", "6", "6", mods(command: true), false, "<D-6>"),
+        ]
+        for (label, key, resolved, modifiers, embodied, expected) in cases {
+            let event = KeyboardEvent(keyCharacters: key,
+                                      resolvedKeyCharacters: resolved,
+                                      modifierKeys: modifiers)
+            XCTAssertEqual(shiftIsEmbodied(event), embodied, label)
+            XCTAssertEqual(routeKeyEvent(event), expected, label)
+        }
     }
 
     /// Installed layouts, read without switching the input source: which are
@@ -260,8 +283,8 @@ final class KeyInputTests: XCTestCase {
             ("Shift embodied", KeyboardEvent(keyCharacters: "6",
                                              resolvedKeyCharacters: "^",
                                              modifierKeys: mods(shift: true,
-                                                                control: true),
-                                             shiftIsEmbodied: true), "<C-^>"),
+                                                                control: true)),
+             "<C-^>"),
             ("Command, no characters",
              KeyboardEvent(modifierKeys: mods(command: true)), ""),
             // Keypad Clear has no Neovim name; its function-key character
@@ -275,13 +298,10 @@ final class KeyInputTests: XCTestCase {
              KeyboardEvent(characters: "\u{f739}", keyCharacters: "\u{f739}",
                            resolvedKeyCharacters: "\u{f739}",
                            modifierKeys: mods(command: true)), ""),
-            // Shift is taken as embodied in a symbol with no letters, so this
-            // reads the resolved key instead.
             ("Shift-Control-keypad Clear",
              KeyboardEvent(characters: "\u{f739}", keyCharacters: "\u{f739}",
                            resolvedKeyCharacters: "\u{f739}",
-                           modifierKeys: mods(shift: true, control: true),
-                           shiftIsEmbodied: true), ""),
+                           modifierKeys: mods(shift: true, control: true)), ""),
             ("Option-keypad Clear",
              KeyboardEvent(characters: "\u{f739}",
                            resolvedKeyCharacters: "\u{f739}",
