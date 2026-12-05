@@ -83,10 +83,10 @@ final class LigatureShaper {
 
     /// Fills `glyphs` with one entry per cell of `row`: the substituted glyph
     /// for a cell inside a ligature, or a zero glyph for a cell to render
-    /// normally. Each column in `breaks` is shaped alone, splitting any run
+    /// normally. A `breaking` column is shaped alone, splitting any run
     /// through it; the text on either side can still ligate.
     func shape(row: ArraySlice<Cell>, family: FontFamily,
-               breakingAt breaks: Set<Int> = [],
+               breakingAt breaking: Int? = nil,
                into glyphs: inout [LigaturePlacement]) {
         let count = row.count
         if glyphs.count == count {
@@ -104,7 +104,7 @@ final class LigatureShaper {
                 continue
             }
             var end = start + 1
-            while end < count, !breaks.contains(start), !breaks.contains(end),
+            while end < count, start != breaking, end != breaking,
                   runKey(row[base + end]) == key {
                 end += 1
             }

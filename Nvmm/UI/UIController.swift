@@ -258,8 +258,9 @@ nonisolated final class UIController {
             let srcRow = destRow + rows
             let destStart = destRow * width + left
             let srcStart = srcRow * width + left
-            let chunk = Array(writing.cells[srcStart..<srcStart + spanWidth])
-            writing.cells.replaceSubrange(destStart..<destStart + spanWidth, with: chunk)
+            for offset in 0..<spanWidth {
+                writing.cells[destStart + offset] = writing.cells[srcStart + offset]
+            }
         }
     }
 

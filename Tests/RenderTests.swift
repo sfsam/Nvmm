@@ -973,7 +973,7 @@ final class RenderTests: XCTestCase {
         let shaper = LigatureShaper()
         var glyphs: [LigaturePlacement] = []
 
-        shaper.shape(row: makeRow("->->"), family: family, breakingAt: [2],
+        shaper.shape(row: makeRow("->->"), family: family, breakingAt: 2,
                      into: &glyphs)
         XCTAssertEqual(Array(glyphs.map(\.glyph).prefix(2)),
                        shape("->", family: family))
@@ -982,7 +982,7 @@ final class RenderTests: XCTestCase {
         XCTAssertEqual(glyphs[2].glyph, 0)
         XCTAssertEqual(glyphs[3].glyph, 0)
 
-        shaper.shape(row: makeRow("->"), family: family, breakingAt: [0],
+        shaper.shape(row: makeRow("->"), family: family, breakingAt: 0,
                      into: &glyphs)
         XCTAssertEqual(glyphs.map(\.glyph), [0, 0])
 

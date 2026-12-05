@@ -796,11 +796,11 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
                 // The cursor's cell is shaped alone, in every shape and blink
                 // phase, so the character it sits on always shows.
                 let start = row * grid.width
-                let breaks: Set<Int> = row == cursor.row && !grid.hideCursor
-                    ? [cursor.column] : []
+                let breaking = row == cursor.row && !grid.hideCursor
+                    ? cursor.column : nil
                 context.ligatureShaper.shape(
                     row: grid.cells[start..<(start + grid.width)],
-                    family: font, breakingAt: breaks, into: &ligatureRuns)
+                    family: font, breakingAt: breaking, into: &ligatureRuns)
             }
             for col in 0..<grid.width {
                 let originalCell = grid.cell(row, col)
