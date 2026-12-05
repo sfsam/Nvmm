@@ -17,7 +17,7 @@
           "image-name" : "N.svg",
           "name" : "N",
           "position" : {
-            "scale" : 2,
+            "scale" : 2.1,
             "translation-in-points" : [
               0,
               0
@@ -31,7 +31,7 @@
       },
       "specular" : false,
       "translucency" : {
-        "enabled" : false,
+        "enabled" : true,
         "value" : 0.3
       }
     }

@@ -1,11 +1,21 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg width="512px" height="512px" viewBox="0 0 512 512" version="1.1" xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink">
-    <title>N</title>
-    <g id="N" stroke="none" fill="none" fill-rule="evenodd">
-        <polygon id="e" fill="#51BC59" points="224 90 310.68 216.12 318 150 434 100 424 381 288 421 201.319 294.879 194 361 78 411 88 130"></polygon>
-        <polygon id="d" fill="#367E3C" points="219.421 131.345 201.319 294.879 110.868 163.272"></polygon>
-        <polygon id="c" fill="#1B3F1E" points="219.421 131.345 217.131 152.018 122.302 179.909 110.868 163.272"></polygon>
-        <polygon id="b" fill="#367E3C" points="310.68 216.12 401.131 347.726 292.576 379.653"></polygon>
-        <polygon id="a" fill="#1B3F1E" points="310.68 216.12 401.131 347.726 387.095 351.854 308.339 237.264"></polygon>
+    <title>N Copy 2</title>
+    <defs>
+        <linearGradient x1="50%" y1="9.44927051%" x2="50%" y2="100%" id="linearGradient-1">
+            <stop stop-color="#51BC59" offset="0%"></stop>
+            <stop stop-color="#2798FD" offset="100%"></stop>
+        </linearGradient>
+        <linearGradient x1="50%" y1="0%" x2="50%" y2="100%" id="linearGradient-2">
+            <stop stop-color="#77D83D" offset="0%"></stop>
+            <stop stop-color="#51BC59" offset="100%"></stop>
+        </linearGradient>
+    </defs>
+    <g id="N-Copy-2" stroke="none" fill="none" fill-rule="evenodd">
+        <polygon id="i" fill="url(#linearGradient-1)" points="78 411 88 130 224 90 194 361"></polygon>
+        <polygon id="h" fill="#51BC59" points="88 130 288 421 424 381 224 90"></polygon>
+        <polygon id="g" fill="url(#linearGradient-2)" points="424 381 434 100 318 150 288 421"></polygon>
+        <polygon id="f" fill="#008E44" points="219.421 131.345 201.319 294.879 110.868 163.272"></polygon>
+        <polygon id="e" fill="#009D03" points="310.68 216.12 401.131 347.726 292.576 379.653"></polygon>
     </g>
 </svg>
