@@ -381,6 +381,8 @@ final class SettingsWindowController: NSWindowController {
                             backing: .buffered,
                             defer: false)
         panel.title = String(localized: "Settings")
+        panel.titlebarAppearsTransparent = true
+        panel.isMovableByWindowBackground = true
         panel.hidesOnDeactivate = false
         panel.contentView = contentView
         self.init(window: panel)

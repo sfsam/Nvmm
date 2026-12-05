@@ -32,8 +32,7 @@ final class NvmmApplication: NSApplication {
         credits.append(NSAttributedString(string: "\n"))
 
         if let nvimVersion, !nvimVersion.isEmpty {
-            let bundled = String(localized: "Bundled:")
-                + "\n" + nvimVersion + "\n\n"
+            let bundled = String(localized: "Bundled: \(nvimVersion)") + "\n\n"
             credits.insert(NSAttributedString(string: bundled), at: 0)
         }
 
