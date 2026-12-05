@@ -98,12 +98,14 @@ struct cell_graphic_rasterizer_data {
 
 struct cursor_smear_rasterizer_data {
     float4 position [[position]];
-    float2 pixel_position;
-    float4 previous_cursor;
-    float4 current_cursor;
-    float4 color;
-    float progress;
-    float corner_speed;
+    // Every field below is constant across the quad. Points are drawable
+    // pixels with y negated: the smear's hexagon, counter-clockwise, and the
+    // current cursor's left, bottom, right, and top.
+    float4 p01 [[flat]];
+    float4 p23 [[flat]];
+    float4 p45 [[flat]];
+    float4 cursor [[flat]];
+    float4 color [[flat]];
 };
 
 // Maps a position in drawable pixels, with a top-left origin, into clip space.
@@ -120,8 +122,9 @@ constant float2 transforms[4] = {
     {1, 1}, // Bottom right
 };
 
-// Keeps the transient effect vivid without changing the authoritative cursor.
-constant float cursor_smear_saturation = 1.8;
+// How far back toward the previous cursor a smear starts, as a fraction of
+// the move.
+constant float cursor_smear_length = 0.7;
 
 // Per-shape corner nudges that carve a thin bar out of a full cell rect. Row 0
 // is a left vertical bar, row 1 a bottom horizontal bar, row 2 a top horizontal
@@ -191,40 +194,6 @@ cursor_render(uint vertex_id [[vertex_id]],
     grid_rasterizer_data data;
     data.position = clip_position(uniforms, pixel_position);
     data.color = load_color(uniforms.cursor_color);
-    return data;
-}
-
-vertex cursor_smear_rasterizer_data
-cursor_smear_render(uint vertex_id [[vertex_id]],
-                    constant uniform_data &uniforms [[buffer(0)]],
-                    constant cursor_smear_data *smears [[buffer(1)]]) {
-    constant cursor_smear_data &smear = smears[0];
-    // Shorter profiles move the effective source toward the destination.
-    float4 previous = mix(smear.current_cursor, smear.previous_cursor,
-                          smear.length_fraction);
-    // Two pixels contain the one-pixel antialiasing ramp at either boundary.
-    float2 bounds_min = min(previous.xy, smear.current_cursor.xy) - 2.0;
-    float2 bounds_max = max(previous.xy + previous.zw,
-                            smear.current_cursor.xy + smear.current_cursor.zw)
-                        + 2.0;
-    float2 pixel_position = bounds_min
-        + (bounds_max - bounds_min) * transforms[vertex_id];
-
-    float4 color = unpack_unorm4x8_to_float(smear.color);
-    float gray = dot(color.rgb, float3(0.299, 0.587, 0.114));
-    color.rgb = clamp(mix(float3(gray), color.rgb,
-                          cursor_smear_saturation), 0.0, 1.0);
-    color.rgb = output_color(color.rgb);
-    color.a = smear.opacity;
-
-    cursor_smear_rasterizer_data data;
-    data.position = clip_position(uniforms, pixel_position);
-    data.pixel_position = pixel_position;
-    data.previous_cursor = previous;
-    data.current_cursor = smear.current_cursor;
-    data.color = color;
-    data.progress = smear.progress;
-    data.corner_speed = smear.corner_speed;
     return data;
 }
 
@@ -899,59 +868,85 @@ float cursor_smear_hexagon_distance(float2 point, float2 p0, float2 p1,
     return mix(distance, -distance, inside);
 }
 
-float cursor_rectangle_distance(float2 point, float2 center,
-                                float2 half_size) {
-    float2 distance = abs(point - center) - half_size;
-    return length(max(distance, 0.0))
-        + min(max(distance.x, distance.y), 0.0);
-}
+vertex cursor_smear_rasterizer_data
+cursor_smear_render(uint vertex_id [[vertex_id]],
+                    constant uniform_data &uniforms [[buffer(0)]],
+                    constant cursor_smear_data &smear [[buffer(1)]]) {
+    float4 from = smear.previous_cursor;
+    float4 to = smear.current_cursor;
+    // The trailing cursor retracts into the current one, easing out
+    // cubically.
+    float remaining = 1.0 - clamp(smear.progress, 0.0, 1.0);
+    float4 trail_rect = mix(to, from, cursor_smear_length
+                            * remaining * remaining * remaining);
 
-float cursor_smear_ease(float progress) {
-    float remaining = 1.0 - clamp(progress, 0.0, 1.0);
-    return 1.0 - remaining * remaining * remaining;
+    // Corner selection uses a bottom-left coordinate system. Negating y keeps
+    // the hexagon's vertices counter-clockwise for the fragment's edge tests.
+    cursor_quad current = make_cursor_quad(float2(to.x, -to.y), to.zw);
+    cursor_quad trail = make_cursor_quad(
+        float2(trail_rect.x, -trail_rect.y), trail_rect.zw);
+    // Corners follow the centers, so a cursor that changes size still gets
+    // the outline of both rectangles.
+    float2 travel = float2(to.x - from.x, from.y - to.y)
+        + (to.zw - from.zw) * float2(0.5, -0.5);
+    float2 selector = step(float2(0), travel);
+
+    float2 current_p1, current_p2, current_p3, current_p4;
+    float2 trail_p1, trail_p2, trail_p3;
+    select_cursor_corners(current, selector, current_p1, current_p2,
+                          current_p3, current_p4);
+    select_trail_corners(trail, selector, trail_p1, trail_p2, trail_p3);
+
+    // On a diagonal move, the far trailing corner joins the line between the
+    // other two, cutting the tail on a slant. A straight move's tail stays
+    // rectangular. Every cursor shape shares its cell's left edge and the
+    // cursor box's bottom edge, so these find the same column or row even
+    // when the shape changes.
+    if (from.x != to.x && from.y + from.w != to.y + to.w) {
+        trail_p1 = (trail_p2 + trail_p3) * 0.5;
+    }
+    float2 hexagon[6] = {
+        trail_p1, trail_p2, current_p2, current_p4, current_p3, trail_p3,
+    };
+
+    // Bound the hexagon with a rectangle along the direction of travel, so a
+    // diagonal move shades a band about as wide as the cursor rather than
+    // the box around both cursors. Two pixels hold the antialiasing ramp.
+    float2 along = normalize(travel);
+    float2 across = float2(-along.y, along.x);
+    float2 low = float2(dot(hexagon[0], along), dot(hexagon[0], across));
+    float2 high = low;
+    for (int i = 1; i < 6; i++) {
+        float2 projected = float2(dot(hexagon[i], along),
+                                  dot(hexagon[i], across));
+        low = min(low, projected);
+        high = max(high, projected);
+    }
+    float2 extent = mix(low - 2.0, high + 2.0, transforms[vertex_id]);
+    float2 point = along * extent.x + across * extent.y;
+
+    cursor_smear_rasterizer_data data;
+    data.position = clip_position(uniforms, float2(point.x, -point.y));
+    data.p01 = float4(hexagon[0], hexagon[1]);
+    data.p23 = float4(hexagon[2], hexagon[3]);
+    data.p45 = float4(hexagon[4], hexagon[5]);
+    data.cursor = float4(current.bottom_left, current.top_right);
+    data.color = load_color(smear.color);
+    return data;
 }
 
 fragment float4
 cursor_smear_fill(cursor_smear_rasterizer_data in [[stage_in]]) {
-    // Corner selection uses a bottom-left coordinate system. Negating y keeps
-    // its polygon vertices counter-clockwise for the edge tests below.
-    float2 point = float2(in.pixel_position.x, -in.pixel_position.y);
-    float2 current_position =
-        float2(in.current_cursor.x, -in.current_cursor.y);
-    float2 previous_position =
-        float2(in.previous_cursor.x, -in.previous_cursor.y);
-    cursor_quad current = make_cursor_quad(current_position,
-                                           in.current_cursor.zw);
-    cursor_quad previous = make_cursor_quad(previous_position,
-                                            in.previous_cursor.zw);
-    float2 selector = step(float2(0), current_position - previous_position);
-
-    float2 current_p1, current_p2, current_p3, current_p4;
-    float2 previous_p1, previous_p2, previous_p3;
-    select_cursor_corners(current, selector, current_p1, current_p2,
-                          current_p3, current_p4);
-    select_trail_corners(previous, selector, previous_p1, previous_p2,
-                         previous_p3);
-
-    float progress = cursor_smear_ease(in.progress);
-    // Three corners arrive early, leaving one corner to trail behind.
-    float corner_progress = cursor_smear_ease(
-        min(in.progress * in.corner_speed, 1.0));
-    float2 trail_p1 = mix(previous_p1, current_p1, progress);
-    float2 trail_p2 = mix(previous_p2, current_p2, corner_progress);
-    float2 trail_p3 = mix(previous_p3, current_p3, corner_progress);
-
-    float distance = cursor_smear_hexagon_distance(
-        point, trail_p1, trail_p2, current_p2, current_p4, current_p3,
-        trail_p3);
-    float alpha = 1.0 - smoothstep(-1.0, 1.0, distance);
-
-    float2 half_size = in.current_cursor.zw * 0.5;
-    float2 current_center = current_position
-        + float2(half_size.x, -half_size.y);
+    float2 point = float2(in.position.x, -in.position.y);
     // The authoritative cursor is already present beneath this overlay.
-    if (cursor_rectangle_distance(point, current_center, half_size) <= 0.0) {
+    if (all(point >= in.cursor.xy) && all(point <= in.cursor.zw)) {
         discard_fragment();
     }
+
+    float distance = cursor_smear_hexagon_distance(
+        point, in.p01.xy, in.p01.zw, in.p23.xy, in.p23.zw, in.p45.xy,
+        in.p45.zw);
+    float alpha = 1.0 - smoothstep(-1.0, 1.0, distance);
+    if (alpha <= 0.0) discard_fragment();
     return float4(in.color.rgb, alpha * in.color.a);
 }

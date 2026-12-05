@@ -62,7 +62,7 @@ enum Settings {
     /// keyboard layout's characters.
     static let optionAsMetaKey = "NVOptionAsMeta"
 
-    /// Zero disables the cursor trail; larger values select stronger profiles.
+    /// Zero disables the cursor trail; larger values select longer trails.
     static let cursorTrailStrengthKey = "NVCursorTrailStrength"
 
     /// Zero disables thickening; positive values are CoreText strengths.
@@ -87,7 +87,10 @@ enum Settings {
     static let useP3ColorSpaceKey = "NVUseP3ColorSpace"
 
     nonisolated static let cursorTrailStrengthMinimum = 0
-    nonisolated static let cursorTrailStrengthMaximum = 3
+    nonisolated static let cursorTrailDurations: [TimeInterval] =
+        [0.08, 0.125, 0.2]
+    nonisolated static let cursorTrailStrengthMaximum =
+        cursorTrailDurations.count
     nonisolated static let fontThicknessMinimum = 0
     nonisolated static let fontThicknessMaximum = 255
     nonisolated static let fontThicknessValues = [0, 50, 150, 250]
@@ -137,6 +140,12 @@ enum Settings {
     static var cursorTrailStrength: Int {
         min(max(UserDefaults.standard.integer(forKey: cursorTrailStrengthKey),
                 cursorTrailStrengthMinimum), cursorTrailStrengthMaximum)
+    }
+
+    /// How long a cursor trail lasts, or nil when trails are off.
+    static var cursorTrailDuration: TimeInterval? {
+        let strength = cursorTrailStrength
+        return strength > 0 ? cursorTrailDurations[strength - 1] : nil
     }
 
     static var fontThickness: Int {
@@ -308,7 +317,8 @@ final class SettingsWindowController: NSWindowController {
             minValue: Double(Settings.cursorTrailStrengthMinimum),
             maxValue: Double(Settings.cursorTrailStrengthMaximum),
             target: nil, action: nil)
-        cursorTrail.numberOfTickMarks = 4
+        cursorTrail.numberOfTickMarks = Settings.cursorTrailStrengthMaximum
+            - Settings.cursorTrailStrengthMinimum + 1
         cursorTrail.allowsTickMarkValuesOnly = true
         cursorTrail.tickMarkPosition = .below
         cursorTrail.isContinuous = true

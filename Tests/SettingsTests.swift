@@ -134,8 +134,12 @@ final class SettingsTests: XCTestCase {
 
         defaults.set(-1, forKey: Settings.cursorTrailStrengthKey)
         XCTAssertEqual(Settings.cursorTrailStrength, 0)
+        XCTAssertNil(Settings.cursorTrailDuration)
+        defaults.set(2, forKey: Settings.cursorTrailStrengthKey)
+        XCTAssertEqual(Settings.cursorTrailDuration, 0.125)
         defaults.set(4, forKey: Settings.cursorTrailStrengthKey)
         XCTAssertEqual(Settings.cursorTrailStrength, 3)
+        XCTAssertEqual(Settings.cursorTrailDuration, 0.2)
 
         defaults.set(-1, forKey: Settings.fontThicknessKey)
         XCTAssertEqual(Settings.fontThickness, 0)

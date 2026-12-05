@@ -186,9 +186,6 @@ typedef struct {
     simd_float4 current_cursor;
     uint32_t color;
     float progress;
-    float length_fraction;
-    float opacity;
-    float corner_speed;
 } cursor_smear_data;
 
 #endif /* SHADER_TYPES_H */

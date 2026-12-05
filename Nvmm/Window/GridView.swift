@@ -161,11 +161,14 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         var previous: CGRect
         var current: CGRect
         var color: RGBColor
-        var profile: CursorTrailProfile
+        var duration: TimeInterval
         var startTime: CFTimeInterval
+        /// When the frame being drawn will be shown: the start until the
+        /// display link supplies its target timestamps.
+        var frameTime: CFTimeInterval
 
-        func progress(at time: CFTimeInterval) -> Float {
-            Float(min(max((time - startTime) / profile.duration, 0), 1))
+        var progress: Float {
+            Float(min(max((frameTime - startTime) / duration, 0), 1))
         }
     }
     private var cursorTrail: CursorTrailState?
@@ -708,7 +711,6 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         let stride = MemoryLayout<glyph_data>.stride
         let lineStride = MemoryLayout<line_data>.stride
         let cellGraphicStride = MemoryLayout<cell_graphic_data>.stride
-        let cursorSmear = cursorSmearData(at: CACurrentMediaTime())
 
         // Preedit cells are drawn on top of the grid: their glyphs and underlines
         // extend the glyph and line buffers, and their backgrounds (plus the
@@ -725,11 +727,10 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         let glyphSize = renderCellCapacity * stride
         let cellGraphicSize = (gridSize + compositionBackgroundCount) * cellGraphicStride
         let lineSize = renderCellCapacity * lineStride * 4
-        let cursorSmearSize = MemoryLayout<cursor_smear_data>.stride
 
         // Pad for per-region alignment overallocation.
-        let total = (256 * 6) + uniformSize + backgroundSize + glyphSize
-                    + cellGraphicSize + lineSize + cursorSmearSize
+        let total = (256 * 5) + uniformSize + backgroundSize + glyphSize
+                    + cellGraphicSize + lineSize
         guard frame.create(device: context.device, size: total) else {
             frame.unlock()
             return
@@ -740,7 +741,6 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         let glyphRegion = frame.allocate(glyphSize)
         let cellGraphicRegion = frame.allocate(cellGraphicSize)
         let lineRegion = frame.allocate(lineSize)
-        let cursorSmearRegion = frame.allocate(cursorSmearSize)
 
         let uniforms = uniformRegion.ptr.bindMemory(to: uniform_data.self,
                                                     capacity: 1)
@@ -753,10 +753,6 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             capacity: gridSize + compositionBackgroundCount)
         let lines = lineRegion.ptr.bindMemory(to: line_data.self,
                                               capacity: renderCellCapacity * 4)
-        if let cursorSmear {
-            cursorSmearRegion.ptr.storeBytes(of: cursorSmear,
-                                             as: cursor_smear_data.self)
-        }
 
         let drawable = metalLayer.drawableSize
         let pixelSize = SIMD2<Float>(2, -2)
@@ -974,8 +970,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             compositionCellGraphicCount: cellGraphicCount - gridCellGraphicCount,
             lineOffset: lineRegion.offset, gridLineCount: gridLineCount,
             compositionLineCount: lineCount - gridLineCount,
-            cursorSmearOffset: cursorSmearRegion.offset,
-            hasCursorSmear: cursorSmear != nil,
+            cursorSmear: cursorSmearData(),
             cursorShape: drawnShape,
             clearColor: Self.clearColor(for: grid.defaultBackground,
                                         p3Colors: context.p3Colors)
@@ -1098,7 +1093,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
                         compositionCellGraphicCount: Int,
                         lineOffset: Int, gridLineCount: Int,
                         compositionLineCount: Int,
-                        cursorSmearOffset: Int, hasCursorSmear: Bool,
+                        cursorSmear: cursor_smear_data?,
                         cursorShape: CursorShape?,
                         clearColor: MTLClearColor) -> Bool {
         let glyphStride = MemoryLayout<glyph_data>.stride
@@ -1201,9 +1196,11 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             break // Block cursors are drawn behind the grid contents.
         }
 
-        if hasCursorSmear {
+        if var cursorSmear {
             encoder.setRenderPipelineState(context.cursorSmearPipeline)
-            encoder.setVertexBufferOffset(cursorSmearOffset, index: 1)
+            encoder.setVertexBytes(
+                &cursorSmear, length: MemoryLayout<cursor_smear_data>.stride,
+                index: 1)
             encoder.drawPrimitives(type: .triangleStrip, vertexStart: 0,
                                    vertexCount: 4)
         }
@@ -1313,17 +1310,17 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
 
     // MARK: - Cursor trail
 
-    /// Applies a changed strength by clearing an incompatible active smear.
+    /// Applies a changed strength by clearing an incompatible active trail.
     func applyCursorTrailSettings() {
-        let profile = CursorTrailProfile.profile(
-            for: Settings.cursorTrailStrength)
-        if cursorTrail?.profile != profile { clearCursorTrail() }
+        if cursorTrail?.duration != Settings.cursorTrailDuration {
+            clearCursorTrail()
+        }
     }
 
     private func updateCursorTrail(from previousGrid: Grid?, to newGrid: Grid,
                                    sizeChanged: Bool) {
-        guard let profile = CursorTrailProfile.profile(
-            for: Settings.cursorTrailStrength) else {
+        guard let duration = Settings.cursorTrailDuration,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
             clearCursorTrail()
             return
         }
@@ -1353,7 +1350,15 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             return
         }
         guard previous.row != current.row ||
-                previous.column != current.column else { return }
+                previous.column != current.column else {
+            // A trail ends at the cursor it started for, so a reshaped
+            // cursor ends it.
+            if previous.shape != current.shape ||
+                previous.width != current.width {
+                clearCursorTrail()
+            }
+            return
+        }
 
         let cellSize = CGSize(width: CGFloat(cellSizePixels.x),
                               height: CGFloat(cellSizePixels.y))
@@ -1368,10 +1373,17 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             cellWidth: current.width, shape: current.shape,
             cellSize: cellSize, lineThickness: thickness,
             cursorHeight: CGFloat(cursorHeightPixels))
+        // A trail always ends at the cursor, so a short move ends any trail.
+        guard hypot(newRect.midX - oldRect.midX, newRect.midY - oldRect.midY)
+                > CursorTrailGeometry.minimumTravel * cellSize.height else {
+            clearCursorTrail()
+            return
+        }
 
+        let now = CACurrentMediaTime()
         cursorTrail = CursorTrailState(
             previous: oldRect, current: newRect, color: current.background,
-            profile: profile, startTime: CACurrentMediaTime())
+            duration: duration, startTime: now, frameTime: now)
         startCursorTrailDisplayLink()
         needsDisplay = true
     }
@@ -1386,11 +1398,12 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     }
 
     fileprivate func cursorTrailFrame(_ link: CADisplayLink) {
-        guard let cursorTrail else {
+        guard cursorTrail != nil else {
             stopCursorTrailDisplayLink()
             return
         }
-        if cursorTrail.progress(at: link.targetTimestamp) >= 1 {
+        cursorTrail?.frameTime = link.targetTimestamp
+        if let cursorTrail, cursorTrail.progress >= 1 {
             self.cursorTrail = nil
             stopCursorTrailDisplayLink()
         }
@@ -1409,9 +1422,12 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         if wasActive { needsDisplay = true }
     }
 
-    private func cursorSmearData(at time: CFTimeInterval)
-        -> cursor_smear_data? {
-        guard let trail = cursorTrail else { return nil }
+    private func cursorSmearData() -> cursor_smear_data? {
+        guard var trail = cursorTrail else { return nil }
+        // A redraw outside the display link, such as a grid flush or a
+        // window returning while the link is paused, would otherwise show a
+        // stale frame time.
+        trail.frameTime = max(trail.frameTime, CACurrentMediaTime())
 
         func vector(_ rect: CGRect) -> SIMD4<Float> {
             SIMD4(Float(rect.minX), Float(rect.minY), Float(rect.width),
@@ -1422,10 +1438,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             previous_cursor: vector(trail.previous),
             current_cursor: vector(trail.current),
             color: trail.color.opaque,
-            progress: trail.progress(at: time),
-            length_fraction: trail.profile.lengthFraction,
-            opacity: trail.profile.opacity,
-            corner_speed: trail.profile.cornerSpeed)
+            progress: trail.progress)
     }
 
     // MARK: - First responder

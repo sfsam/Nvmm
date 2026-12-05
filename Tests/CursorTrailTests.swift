@@ -2,7 +2,7 @@
 //  NvmmTests
 //  CursorTrailTests.swift
 //
-//  Cursor trail profiles and cursor-shape geometry.
+//  Cursor-shape geometry for cursor trails.
 //
 
 import CoreGraphics
@@ -65,24 +65,5 @@ final class CursorTrailTests: XCTestCase {
                 row: 2, column: 3, cellWidth: 1, shape: .horizontal,
                 cellSize: spaced, lineThickness: 2, cursorHeight: 20),
             CGRect(x: 30, y: 78, width: 10, height: 2))
-    }
-
-    func testStrengthProfilesIncreaseMonotonically() throws {
-        XCTAssertNil(CursorTrailProfile.profile(for: 0))
-        XCTAssertNil(CursorTrailProfile.profile(for: -1))
-
-        let subtle = try XCTUnwrap(CursorTrailProfile.profile(for: 1))
-        let normal = try XCTUnwrap(CursorTrailProfile.profile(for: 2))
-        let strong = try XCTUnwrap(CursorTrailProfile.profile(for: 3))
-        XCTAssertEqual(CursorTrailProfile.profile(for: 4), strong)
-
-        XCTAssertLessThan(subtle.lengthFraction, normal.lengthFraction)
-        XCTAssertLessThan(normal.lengthFraction, strong.lengthFraction)
-        XCTAssertLessThan(subtle.opacity, normal.opacity)
-        XCTAssertLessThan(normal.opacity, strong.opacity)
-        XCTAssertLessThan(subtle.duration, normal.duration)
-        XCTAssertLessThan(normal.duration, strong.duration)
-        XCTAssertLessThan(subtle.cornerSpeed, normal.cornerSpeed)
-        XCTAssertLessThan(normal.cornerSpeed, strong.cornerSpeed)
     }
 }
