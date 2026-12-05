@@ -128,10 +128,8 @@ final class LigatureShaper {
 
     /// A cell's run key, or nil if it cannot join a run.
     private func runKey(_ cell: Cell) -> RunKey? {
-        guard cell.width == 1 else { return nil }
-        var scalars = cell.text.unicodeScalars.makeIterator()
-        guard let scalar = scalars.next(), scalars.next() == nil,
-              Self.isRunCharacter(scalar) else {
+        guard cell.width == 1, let byte = cell.text.asciiByte,
+              Self.isRunCharacter(byte) else {
             return nil
         }
         return RunKey(face: cell.fontAttributes,
@@ -140,8 +138,8 @@ final class LigatureShaper {
     }
 
     /// The printable ASCII punctuation and symbols, excluding the space.
-    private static func isRunCharacter(_ scalar: Unicode.Scalar) -> Bool {
-        switch scalar.value {
+    private static func isRunCharacter(_ byte: UInt8) -> Bool {
+        switch byte {
         case 0x21...0x2F, 0x3A...0x40, 0x5B...0x60, 0x7B...0x7E: return true
         default: return false
         }

@@ -57,6 +57,16 @@ final class GlyphManager {
         let options: GlyphRasterizationOptions
     }
 
+    /// One face's mask glyphs for one-byte ASCII text, indexed by the byte.
+    /// Holding the font keeps the identifier that keys it from being reused.
+    private struct ASCIIGlyphs {
+        let font: CTFont
+        var glyphs = GlyphManager.noASCIIGlyphs
+    }
+
+    private static let noASCIIGlyphs = [CachedGlyph?](repeating: nil,
+                                                      count: 128)
+
     private let rasterizer: GlyphRasterizer
     private let maskCache: GlyphTextureCache
     private let colorCache: GlyphTextureCache
@@ -64,6 +74,10 @@ final class GlyphManager {
     private var options: GlyphRasterizationOptions
     private var maskMap: [MaskKey: CachedGlyph] = [:]
     private var colorMap: [ColorKey: CachedGlyph] = [:]
+    /// Copies of `maskMap` entries for ASCII text, read without hashing.
+    /// They hold no options and are not shifted on eviction, so an options
+    /// change or an eviction clears them.
+    private var asciiMap: [ObjectIdentifier: ASCIIGlyphs] = [:]
     private var maskNeedsEviction = false
     private var colorNeedsEviction = false
 
@@ -93,6 +107,7 @@ final class GlyphManager {
     func update(options newOptions: GlyphRasterizationOptions) {
         guard newOptions != options else { return }
         options = newOptions
+        asciiMap.removeAll()
         if maskCache.reset() {
             maskMap.removeAll(keepingCapacity: true)
             maskNeedsEviction = false
@@ -109,7 +124,10 @@ final class GlyphManager {
                foreground: RGBColor) -> CachedGlyph {
         let base = BaseKey(font: font, source: .text(text))
         let maskKey = MaskKey(base: base, options: options)
-        if let cached = maskMap[maskKey] { return cached }
+        if let cached = maskMap[maskKey] {
+            indexASCII(cached, for: maskKey)
+            return cached
+        }
 
         let colorKey = ColorKey(base: base, foreground: foreground.opaque,
                                 options: options)
@@ -145,7 +163,7 @@ final class GlyphManager {
         // An outline-free glyph never reaches the atlas; caching the empty rect
         // keeps it from being rasterized again.
         guard bitmap.width > 0, bitmap.height > 0 else {
-            maskMap[maskKey] = empty
+            cacheMask(empty, for: maskKey)
             return empty
         }
 
@@ -166,11 +184,31 @@ final class GlyphManager {
                 texture_origin: position),
             format: bitmap.format)
         if bitmap.format == .mask {
-            maskMap[maskKey] = cached
+            cacheMask(cached, for: maskKey)
         } else if let colorKey {
             colorMap[colorKey] = cached
         }
         return cached
+    }
+
+    private func cacheMask(_ glyph: CachedGlyph, for key: MaskKey) {
+        maskMap[key] = glyph
+        indexASCII(glyph, for: key)
+    }
+
+    private func indexASCII(_ glyph: CachedGlyph, for key: MaskKey) {
+        guard case .text(let text) = key.base.source,
+              let byte = text.asciiByte else { return }
+        let font = key.base.font
+        asciiMap[ObjectIdentifier(font), default: ASCIIGlyphs(font: font)]
+            .glyphs[Int(byte)] = glyph
+    }
+
+    /// The mask glyphs cached so far for one-byte ASCII text in `font`,
+    /// indexed by the byte. Glyphs cached later appear only in a later
+    /// call, and the array is stale after `evict` or `update(options:)`.
+    func asciiGlyphs(for font: CTFont) -> [CachedGlyph?] {
+        asciiMap[ObjectIdentifier(font)]?.glyphs ?? Self.noASCIIGlyphs
     }
 
     /// A cached glyph for a cell, using the cell's own font and foreground.
@@ -189,6 +227,7 @@ final class GlyphManager {
             maskNeedsEviction = !performEviction(
                 cache: maskCache, map: &maskMap)
             evicted = !maskNeedsEviction
+            if evicted { asciiMap.removeAll() }
         }
         if colorNeedsEviction {
             colorNeedsEviction = !performEviction(

@@ -14,8 +14,19 @@
 import Foundation
 
 /// Cell attributes that select a font face.
-nonisolated enum FontAttributes: Sendable {
+nonisolated enum FontAttributes: Int, CaseIterable, Sendable {
     case none, bold, italic, boldItalic
+}
+
+nonisolated extension String {
+    /// The byte of a one-character ASCII string, or nil.
+    var asciiByte: UInt8? {
+        let utf8 = self.utf8
+        guard utf8.count == 1, let byte = utf8.first, byte < 0x80 else {
+            return nil
+        }
+        return byte
+    }
 }
 
 /// One cell of a grid.

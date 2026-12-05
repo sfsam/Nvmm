@@ -168,7 +168,9 @@ nonisolated struct CellGraphicKind: Equatable {
     /// The kind a grapheme maps to, or nil if it is not a cell graphic.
     init?(grapheme: String, nativePowerlineSymbols: Bool) {
         // This runs for every cell of every frame, so reject the common
-        // case in one pass: a lone scalar at or above the first graphic.
+        // case cheaply: every graphic is a lone scalar from U+2500 through
+        // U+E0D7, which UTF-8 encodes in exactly three bytes.
+        guard grapheme.utf8.count == 3 else { return nil }
         var scalars = grapheme.unicodeScalars.makeIterator()
         guard let scalar = scalars.next(), scalars.next() == nil,
               scalar.value >= 0x2500 else {

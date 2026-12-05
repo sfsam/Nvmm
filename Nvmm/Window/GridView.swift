@@ -787,6 +787,10 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         var backgroundIndex = 0
         let cellWidth = Int(cellSizePixels.x)
         let nativePowerlineSymbols = Settings.nativePowerlineSymbols
+        // Each face's ASCII glyphs, indexed by face and then by byte.
+        let asciiGlyphs = FontAttributes.allCases.map {
+            glyphManager.asciiGlyphs(for: font.font($0))
+        }
         for row in 0..<grid.height {
             if ligaturesEnabled {
                 // The cursor's cell is shaped alone, in every shape and blink
@@ -904,12 +908,19 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
                     let placement = ligaturesEnabled
                         ? ligatureRuns[col] : LigaturePlacement()
                     let ligated = placement.glyph != 0
-                    let glyph = ligated
-                        ? glyphManager.glyph(
+                    let glyph: CachedGlyph
+                    if ligated {
+                        glyph = glyphManager.glyph(
                             font: font.font(cell.fontAttributes),
                             glyphID: placement.glyph)
-                        : glyphManager.glyph(family: font, cell: cell,
-                                             foreground: foreground)
+                    } else if cell.width == 1, let byte = cell.text.asciiByte,
+                              let cached = asciiGlyphs[
+                                cell.fontAttributes.rawValue][Int(byte)] {
+                        glyph = cached
+                    } else {
+                        glyph = glyphManager.glyph(family: font, cell: cell,
+                                                   foreground: foreground)
+                    }
                     var rect = glyph.rect
                     var anchorCell = gridpos
                     var cellSpan = cell.width

@@ -1312,16 +1312,51 @@ final class RenderTests: XCTestCase {
         func glyph(_ text: String) -> CachedGlyph {
             manager.glyph(font: family.regular, text: text, foreground: white)
         }
+        func indexed(_ text: String) throws -> CachedGlyph? {
+            manager.asciiGlyphs(for: family.regular)[
+                Int(try XCTUnwrap(text.asciiByte))]
+        }
 
         XCTAssertEqual(glyph("M").rect.texture_origin.z, 0)
         XCTAssertFalse(manager.evict())
         XCTAssertEqual(glyph("W").rect.texture_origin.z, 1)
+        XCTAssertEqual(try indexed("W")?.rect.texture_origin.z, 1)
         XCTAssertEqual(glyph("H").rect.size, .zero)
+        XCTAssertNil(try indexed("H"))
         XCTAssertTrue(manager.evict())
+        XCTAssertNil(try indexed("W"))
 
         XCTAssertEqual(glyph("H").rect.texture_origin.z, 1)
         XCTAssertEqual(glyph("W").rect.texture_origin.z, 0)
+        XCTAssertEqual(try indexed("W")?.rect.texture_origin.z, 0)
         XCTAssertFalse(manager.evict())
+    }
+
+    func testGlyphManagerIndexesASCIIMasksPerFaceAndOptions() throws {
+        let family = FontManager().family(
+            descriptor: FontManager.defaultDescriptor(), size: 15,
+            scaleFactor: 2)
+        let manager = GlyphManager(
+            rasterizer: GlyphRasterizer(width: 64, height: 64,
+                                        p3Colors: false),
+            maskCache: try XCTUnwrap(makeCache(width: 64, height: 64)),
+            colorCache: try XCTUnwrap(makeCache(width: 64, height: 64)),
+            evictPreserve: 1, options: rasterOptions)
+        let regular = family.font(.none)
+        let bold = family.font(.bold)
+        XCTAssertFalse(regular === bold)
+        let a = Int(try XCTUnwrap("a".asciiByte))
+
+        let glyph = manager.glyph(font: regular, text: "a",
+                                  foreground: RGBColor(neovim: 0))
+        let indexed = try XCTUnwrap(manager.asciiGlyphs(for: regular)[a])
+        XCTAssertEqual(indexed.rect.texture_origin,
+                       glyph.rect.texture_origin)
+        XCTAssertNil(manager.asciiGlyphs(for: bold)[a])
+
+        manager.update(options: GlyphRasterizationOptions(
+            thicken: false, strength: 0))
+        XCTAssertNil(manager.asciiGlyphs(for: regular)[a])
     }
 
     func testTextureCacheRefusesToExceedHardPageLimit() throws {
