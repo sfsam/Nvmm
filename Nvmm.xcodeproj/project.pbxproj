@@ -11,9 +11,9 @@
 		A10000000000000000000002 /* Frameworks/Sparkle.framework in Embed Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* Frameworks/Sparkle.framework */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
 		A10000000000000000000003 /* Frameworks/Sparkle-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* Frameworks/Sparkle-LICENSE.txt */; };
 		A10000000000000000000008 /* Frameworks/Sparkle.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = A10000000000000000000004 /* Frameworks/Sparkle.framework */; };
+		B10000000000000000000002 /* nvmm-handoff in Embed Handoff Helper */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* nvmm-handoff */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		C10000000000000000000001 /* Nvmm/App/CLIProtocol.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10000000000000000000003 /* Nvmm/App/CLIProtocol.swift */; };
 		C10000000000000000000002 /* nvmm in Embed CLI Helper */ = {isa = PBXBuildFile; fileRef = C10000000000000000000004 /* nvmm */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
-		B10000000000000000000002 /* nvmm-handoff in Embed Handoff Helper */ = {isa = PBXBuildFile; fileRef = B10000000000000000000004 /* nvmm-handoff */; settings = {ATTRIBUTES = (CodeSignOnCopy, ); }; };
 		E10000000000000000000002 /* build/nvim/Neovim-LICENSE.txt in Resources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000001 /* build/nvim/Neovim-LICENSE.txt */; };
 		E10000000000000000000004 /* LICENSE.md in Resources */ = {isa = PBXBuildFile; fileRef = E10000000000000000000003 /* LICENSE.md */; };
 		F10000000000000000000001 /* build/nvim/bin/nvim in Copy Neovim Executable */ = {isa = PBXBuildFile; fileRef = F10000000000000000000006 /* build/nvim/bin/nvim */; };
@@ -29,19 +29,19 @@
 			remoteGlobalIDString = 9261A75D300CA65600B23EF8;
 			remoteInfo = Nvmm;
 		};
-		C10000000000000000000005 /* PBXContainerItemProxy */ = {
-			isa = PBXContainerItemProxy;
-			containerPortal = 9261A756300CA65600B23EF8 /* Project object */;
-			proxyType = 1;
-			remoteGlobalIDString = C10000000000000000000010;
-			remoteInfo = NvmmCLI;
-		};
 		B10000000000000000000005 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 9261A756300CA65600B23EF8 /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = B10000000000000000000010;
 			remoteInfo = NvmmHandoff;
+		};
+		C10000000000000000000005 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 9261A756300CA65600B23EF8 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C10000000000000000000010;
+			remoteInfo = NvmmCLI;
 		};
 /* End PBXContainerItemProxy section */
 
@@ -109,9 +109,9 @@
 		9261A7B1300CA65600B23EF8 /* NvmmTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = NvmmTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		A10000000000000000000004 /* Frameworks/Sparkle.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = Frameworks/Sparkle.framework; sourceTree = SOURCE_ROOT; };
 		A10000000000000000000005 /* Frameworks/Sparkle-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "Frameworks/Sparkle-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
+		B10000000000000000000004 /* nvmm-handoff */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "nvmm-handoff"; sourceTree = BUILT_PRODUCTS_DIR; };
 		C10000000000000000000003 /* Nvmm/App/CLIProtocol.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Nvmm/App/CLIProtocol.swift; sourceTree = SOURCE_ROOT; };
 		C10000000000000000000004 /* nvmm */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = nvmm; sourceTree = BUILT_PRODUCTS_DIR; };
-		B10000000000000000000004 /* nvmm-handoff */ = {isa = PBXFileReference; explicitFileType = "compiled.mach-o.executable"; includeInIndex = 0; path = "nvmm-handoff"; sourceTree = BUILT_PRODUCTS_DIR; };
 		D30000000000000000000001 /* Config/Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Config/Signing.xcconfig; sourceTree = SOURCE_ROOT; };
 		E10000000000000000000001 /* build/nvim/Neovim-LICENSE.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = "build/nvim/Neovim-LICENSE.txt"; sourceTree = SOURCE_ROOT; };
 		E10000000000000000000003 /* LICENSE.md */ = {isa = PBXFileReference; lastKnownFileType = text; path = LICENSE.md; sourceTree = SOURCE_ROOT; };
@@ -145,14 +145,14 @@
 			path = Tests;
 			sourceTree = "<group>";
 		};
-		C10000000000000000000006 /* Tools/nvmm */ = {
-			isa = PBXFileSystemSynchronizedRootGroup;
-			path = Tools/nvmm;
-			sourceTree = "<group>";
-		};
 		B10000000000000000000006 /* Tools/handoff */ = {
 			isa = PBXFileSystemSynchronizedRootGroup;
 			path = Tools/handoff;
+			sourceTree = "<group>";
+		};
+		C10000000000000000000006 /* Tools/nvmm */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = Tools/nvmm;
 			sourceTree = "<group>";
 		};
 /* End PBXFileSystemSynchronizedRootGroup section */
@@ -174,14 +174,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		C10000000000000000000007 /* Frameworks */ = {
+		B10000000000000000000007 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
-		B10000000000000000000007 /* Frameworks */ = {
+		C10000000000000000000007 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -282,27 +282,6 @@
 			productReference = 9261A7B1300CA65600B23EF8 /* NvmmTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
-		C10000000000000000000010 /* NvmmCLI */ = {
-			isa = PBXNativeTarget;
-			buildConfigurationList = C10000000000000000000011 /* Build configuration list for PBXNativeTarget "NvmmCLI" */;
-			buildPhases = (
-				C10000000000000000000012 /* Sources */,
-				C10000000000000000000007 /* Frameworks */,
-			);
-			buildRules = (
-			);
-			dependencies = (
-			);
-			fileSystemSynchronizedGroups = (
-				C10000000000000000000006 /* Tools/nvmm */,
-			);
-			name = NvmmCLI;
-			packageProductDependencies = (
-			);
-			productName = nvmm;
-			productReference = C10000000000000000000004 /* nvmm */;
-			productType = "com.apple.product-type.tool";
-		};
 		B10000000000000000000010 /* NvmmHandoff */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = B10000000000000000000011 /* Build configuration list for PBXNativeTarget "NvmmHandoff" */;
@@ -324,6 +303,27 @@
 			productReference = B10000000000000000000004 /* nvmm-handoff */;
 			productType = "com.apple.product-type.tool";
 		};
+		C10000000000000000000010 /* NvmmCLI */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = C10000000000000000000011 /* Build configuration list for PBXNativeTarget "NvmmCLI" */;
+			buildPhases = (
+				C10000000000000000000012 /* Sources */,
+				C10000000000000000000007 /* Frameworks */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				C10000000000000000000006 /* Tools/nvmm */,
+			);
+			name = NvmmCLI;
+			packageProductDependencies = (
+			);
+			productName = nvmm;
+			productReference = C10000000000000000000004 /* nvmm */;
+			productType = "com.apple.product-type.tool";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -341,10 +341,10 @@
 						CreatedOnToolsVersion = 26.2;
 						TestTargetID = 9261A75D300CA65600B23EF8;
 					};
-					C10000000000000000000010 = {
+					B10000000000000000000010 = {
 						CreatedOnToolsVersion = 26.2;
 					};
-					B10000000000000000000010 = {
+					C10000000000000000000010 = {
 						CreatedOnToolsVersion = 26.2;
 					};
 				};
@@ -483,18 +483,18 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		B10000000000000000000012 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		C10000000000000000000012 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
 				C10000000000000000000001 /* Nvmm/App/CLIProtocol.swift in Sources */,
-			);
-			runOnlyForDeploymentPostprocessing = 0;
-		};
-		B10000000000000000000012 /* Sources */ = {
-			isa = PBXSourcesBuildPhase;
-			buildActionMask = 2147483647;
-			files = (
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -506,15 +506,15 @@
 			target = 9261A75D300CA65600B23EF8 /* Nvmm */;
 			targetProxy = 9261A7B6300CA65600B23EF8 /* PBXContainerItemProxy */;
 		};
-		C10000000000000000000009 /* PBXTargetDependency */ = {
-			isa = PBXTargetDependency;
-			target = C10000000000000000000010 /* NvmmCLI */;
-			targetProxy = C10000000000000000000005 /* PBXContainerItemProxy */;
-		};
 		B10000000000000000000009 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = B10000000000000000000010 /* NvmmHandoff */;
 			targetProxy = B10000000000000000000005 /* PBXContainerItemProxy */;
+		};
+		C10000000000000000000009 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C10000000000000000000010 /* NvmmCLI */;
+			targetProxy = C10000000000000000000005 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -755,6 +755,38 @@
 			};
 			name = Release;
 		};
+		B10000000000000000000013 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_OBJC_RUNTIME_ARGS = "";
+				MACOSX_DEPLOYMENT_TARGET = 15.7;
+				PRODUCT_MODULE_NAME = NvmmHandoff;
+				PRODUCT_NAME = "nvmm-handoff";
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		B10000000000000000000014 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ENABLE_HARDENED_RUNTIME = YES;
+				LD_OBJC_RUNTIME_ARGS = "";
+				MACOSX_DEPLOYMENT_TARGET = 15.7;
+				PRODUCT_MODULE_NAME = NvmmHandoff;
+				PRODUCT_NAME = "nvmm-handoff";
+				SKIP_INSTALL = YES;
+				SWIFT_APPROACHABLE_CONCURRENCY = YES;
+				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
+				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
 		C10000000000000000000013 /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -777,38 +809,6 @@
 				MACOSX_DEPLOYMENT_TARGET = 15.7;
 				PRODUCT_MODULE_NAME = NvmmCLI;
 				PRODUCT_NAME = nvmm;
-				SKIP_INSTALL = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 6.0;
-			};
-			name = Release;
-		};
-		B10000000000000000000013 /* Debug */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				LD_OBJC_RUNTIME_ARGS = "";
-				ENABLE_HARDENED_RUNTIME = YES;
-				MACOSX_DEPLOYMENT_TARGET = 15.7;
-				PRODUCT_MODULE_NAME = NvmmHandoff;
-				PRODUCT_NAME = "nvmm-handoff";
-				SKIP_INSTALL = YES;
-				SWIFT_APPROACHABLE_CONCURRENCY = YES;
-				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
-				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
-				SWIFT_VERSION = 6.0;
-			};
-			name = Debug;
-		};
-		B10000000000000000000014 /* Release */ = {
-			isa = XCBuildConfiguration;
-			buildSettings = {
-				LD_OBJC_RUNTIME_ARGS = "";
-				ENABLE_HARDENED_RUNTIME = YES;
-				MACOSX_DEPLOYMENT_TARGET = 15.7;
-				PRODUCT_MODULE_NAME = NvmmHandoff;
-				PRODUCT_NAME = "nvmm-handoff";
 				SKIP_INSTALL = YES;
 				SWIFT_APPROACHABLE_CONCURRENCY = YES;
 				SWIFT_DEFAULT_ACTOR_ISOLATION = nonisolated;
@@ -847,20 +847,20 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		C10000000000000000000011 /* Build configuration list for PBXNativeTarget "NvmmCLI" */ = {
-			isa = XCConfigurationList;
-			buildConfigurations = (
-				C10000000000000000000013 /* Debug */,
-				C10000000000000000000014 /* Release */,
-			);
-			defaultConfigurationIsVisible = 0;
-			defaultConfigurationName = Release;
-		};
 		B10000000000000000000011 /* Build configuration list for PBXNativeTarget "NvmmHandoff" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				B10000000000000000000013 /* Debug */,
 				B10000000000000000000014 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		C10000000000000000000011 /* Build configuration list for PBXNativeTarget "NvmmCLI" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				C10000000000000000000013 /* Debug */,
+				C10000000000000000000014 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
