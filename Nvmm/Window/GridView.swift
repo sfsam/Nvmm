@@ -224,7 +224,8 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         var location = GridPoint(row: 0, column: 0)
         var modifiers = ""
     }
-    private var mouseState: [MousePress] = [MousePress(), MousePress(), MousePress()]
+    private var mouseState = [MousePress](
+        repeating: MousePress(), count: GridView.mouseButtonNames.count)
     private var mouseMoveTracker = MouseMoveTracker()
 
     /// Resends the active drags at a fixed rate. A drag held past the grid edge
@@ -1812,7 +1813,9 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
 
     // MARK: - Mouse input
 
-    private static let mouseButtonNames = ["left", "right", "middle"]
+    /// Indexed by AppKit's button number. Buttons 3 and 4 are back and
+    /// forward, which Neovim calls X1 and X2.
+    private static let mouseButtonNames = ["left", "right", "middle", "x1", "x2"]
 
     /// Vim-notation modifier prefix for a mouse event, e.g. `S-C-`.
     private func mouseModifiers(_ flags: NSEvent.ModifierFlags) -> String {
@@ -1825,6 +1828,8 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     }
 
     private func mousePress(_ event: NSEvent, button: Int) {
+        // A button Neovim has no name for is dropped.
+        guard mouseState.indices.contains(button) else { return }
         let location = cellLocation(event.locationInWindow)
         guard let grid, pointInGrid(location, grid.size) else {
             mouseState[button] = MousePress(origin: nil)
@@ -1837,7 +1842,8 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     }
 
     private func mouseDrag(_ event: NSEvent, button: Int) {
-        guard mouseState[button].origin != nil else { return }
+        guard mouseState.indices.contains(button),
+              mouseState[button].origin != nil else { return }
         // Unclamped: a drag past an edge yields an out-of-grid cell, which
         // Neovim reads as a request to scroll the window in that direction.
         mouseState[button].location = cellLocation(event.locationInWindow)
@@ -1851,7 +1857,8 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     }
 
     private func mouseRelease(_ event: NSEvent, button: Int) {
-        guard mouseState[button].origin != nil else { return }
+        guard mouseState.indices.contains(button),
+              mouseState[button].origin != nil else { return }
         let wasDragging = mouseState[button].isDragging
         mouseState[button] = MousePress(origin: nil)
         if wasDragging {
@@ -1907,9 +1914,15 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     override func rightMouseDragged(with event: NSEvent) { mouseDrag(event, button: 1) }
     override func rightMouseUp(with event: NSEvent) { mouseRelease(event, button: 1) }
 
-    override func otherMouseDown(with event: NSEvent) { mousePress(event, button: 2) }
-    override func otherMouseDragged(with event: NSEvent) { mouseDrag(event, button: 2) }
-    override func otherMouseUp(with event: NSEvent) { mouseRelease(event, button: 2) }
+    override func otherMouseDown(with event: NSEvent) {
+        mousePress(event, button: event.buttonNumber)
+    }
+    override func otherMouseDragged(with event: NSEvent) {
+        mouseDrag(event, button: event.buttonNumber)
+    }
+    override func otherMouseUp(with event: NSEvent) {
+        mouseRelease(event, button: event.buttonNumber)
+    }
 
     override func scrollWheel(with event: NSEvent) {
         guard let grid else { return }

@@ -4,7 +4,8 @@
 //
 //  Coverage for passive mouse movement: repeated pixel motion within one cell
 //  is suppressed, while cell, modifier, and active-state changes are retained.
-//  Also covers trackpad scrolling, which must treat both directions alike.
+//  Also covers trackpad scrolling, which must treat both directions alike,
+//  and the names sent for buttons other than left and right.
 //
 
 import XCTest
@@ -81,5 +82,44 @@ final class MouseInputTests: XCTestCase {
         XCTAssertEqual(scroll.cells(adding: [15, 33], cellSize: cell), [1, 1])
         XCTAssertEqual(scroll.cells(adding: [-8, -17], cellSize: cell),
                        [-1, -1])
+    }
+
+    /// The middle, back, and forward buttons reach Neovim by name. A button
+    /// Neovim has no name for is dropped, not sent as the middle button.
+    @MainActor
+    func testOtherButtonsAreNamedByButtonNumber() throws {
+        let view = GridView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
+        view.setFont(FontManager().family(
+            descriptor: FontManager.defaultDescriptor(), size: 15,
+            scaleFactor: 1))
+        var grid = Grid()
+        grid.resize(width: 20, height: 20)
+        view.setGrid(grid)
+        var sent: [String] = []
+        view.sendMouse = { button, action, _, _, _ in
+            sent.append("\(button) \(action)")
+        }
+
+        // Event locations are global, top-left origin; AppKit flips them by
+        // the main display's height. This lands at (10, 10) on any display.
+        let point = CGPoint(x: 10, y: CGDisplayBounds(CGMainDisplayID()).height - 10)
+        let handlers: [(CGEventType, (NSEvent) -> Void)] = [
+            (.otherMouseDown, view.otherMouseDown(with:)),
+            (.otherMouseDragged, view.otherMouseDragged(with:)),
+            (.otherMouseUp, view.otherMouseUp(with:))]
+        for number in [2, 3, 4, 5] {
+            for (type, handle) in handlers {
+                let event = try XCTUnwrap(CGEvent(
+                    mouseEventSource: nil, mouseType: type,
+                    mouseCursorPosition: point,
+                    mouseButton: try XCTUnwrap(CGMouseButton(
+                        rawValue: UInt32(number)))))
+                handle(try XCTUnwrap(NSEvent(cgEvent: event)))
+            }
+        }
+
+        XCTAssertEqual(sent, ["middle press", "middle drag", "middle release",
+                              "x1 press", "x1 drag", "x1 release",
+                              "x2 press", "x2 drag", "x2 release"])
     }
 }
