@@ -1581,7 +1581,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     }
 
     private func handleKeyDown(_ event: NSEvent, keyEvent: KeyboardEvent) {
-        NSCursor.setHiddenUntilMouseMoves(true)
+        if grid?.mouseHide ?? true { NSCursor.setHiddenUntilMouseMoves(true) }
         let wasComposing = textInputCoordinator.isActive
         // Dead-key Delete must cancel before Cocoa sees it: keyboard-layout
         // input otherwise commits the standalone accent. IME Delete stays

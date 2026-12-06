@@ -220,6 +220,17 @@ final class UIControllerTests: XCTestCase {
         XCTAssertFalse(controller.globalGrid.mouseMoveEvent)
     }
 
+    func testMouseHideOptionIsTracked() {
+        let controller = UIController()
+        XCTAssertTrue(controller.globalGrid.mouseHide)
+
+        _ = controller.redraw([
+            ["option_set", ["mousehide", false]],
+            ["flush", []],
+        ])
+        XCTAssertFalse(controller.globalGrid.mouseHide)
+    }
+
     // MARK: Grids
 
     func testUnsupportedGridEventsAreIgnored() {

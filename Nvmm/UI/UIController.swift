@@ -92,6 +92,7 @@ nonisolated final class UIController {
     // Scalar option/state snapshots.
     private(set) var defaultBackgroundRGB: UInt32 = 0
     private(set) var mousemoveevent = false
+    private var mousehide = true
     private(set) var ambiguousWidthDouble = false
     private(set) var emojiWidthDouble = true
     private(set) var documentState = DocumentState.empty
@@ -631,6 +632,8 @@ nonisolated final class UIController {
             }
         case "mousemoveevent":
             if let on = value.boolValue { mousemoveevent = on }
+        case "mousehide":
+            if let on = value.boolValue { mousehide = on }
         case "ambiwidth":
             if let width = value.stringValue { ambiguousWidthDouble = width == "double" }
         case "emoji":
@@ -677,6 +680,7 @@ nonisolated final class UIController {
         writing.ambiguousWidthDouble = ambiguousWidthDouble
         writing.emojiWidthDouble = emojiWidthDouble
         writing.mouseMoveEvent = mousemoveevent
+        writing.mouseHide = mousehide
         writing.guifont = guifont
         writing.guifontwide = guifontwide
         writing.linespace = linespace

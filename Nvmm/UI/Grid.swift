@@ -225,6 +225,8 @@ nonisolated struct Grid: Sendable {
     var emojiWidthDouble = true
     /// Whether Neovim accepts passive mouse movement as `<MouseMove>` input.
     var mouseMoveEvent = false
+    /// Whether typing hides the mouse pointer ('mousehide').
+    var mouseHide = true
     /// Font options carried from `option_set` so the window can rebuild its
     /// primary and double-width faces without a live query.
     var guifont = ""
