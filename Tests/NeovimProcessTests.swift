@@ -2848,6 +2848,123 @@ final class NeovimProcessTests: XCTestCase {
         }
     }
 
+    /// Spawns Neovim reading `-` from a fresh pipe, returning the process
+    /// and the pipe's write end, which the caller closes.
+    private func spawnNvimReadingPipe() async throws
+        -> (NeovimProcess, Int32) {
+        let pipe = Spawn.openPipe()
+        XCTAssertEqual(pipe.error, 0)
+        do {
+            let process = try await spawnNvim(
+                ["--embed", "-n", "-u", "NONE", "-i", "NONE", "-"],
+                standardInput: StandardInput(pipe.pipe.readEnd))
+            return (process, pipe.pipe.writeEnd)
+        } catch {
+            close(pipe.pipe.writeEnd)
+            throw error
+        }
+    }
+
+    /// Piped text that ends well after the setup deadline still becomes
+    /// the first buffer: the request after attaching waits for the pipe.
+    /// An answer before the attach, given while Neovim waits for it, says
+    /// nothing about the read.
+    func testSlowPipedInputOutlastsTheSetupDeadline() async throws {
+        let (process, writer) = try await spawnNvimReadingPipe()
+        _ = await process.isBlockedAwaitingInput()
+        XCTAssertTrue(process.readingPipedInput)
+        XCTAssertTrue(process.startupUnanswered)
+        let writing = Task.detached {
+            try? await Task.sleep(for: .seconds(1))
+            _ = write(writer, "alpha\nbeta\n", 11)
+            close(writer)
+        }
+        var options = UIOptions()
+        options.extLinegrid = true
+        let result = await process.uiAttach(
+            width: 80, height: 24, options: options,
+            timeout: .milliseconds(300))
+        await writing.value
+
+        XCTAssertEqual(result.status, .success, result.message)
+        XCTAssertFalse(process.readingPipedInput)
+        let lines = try await process.request(
+            "nvim_eval", [.string("join(getline(1, '$'), ',')")])
+        XCTAssertEqual(lines.result.stringValue, "alpha,beta")
+    }
+
+    /// Neovim can stop at a prompt after reading piped text, here the
+    /// ATTENTION dialog for a file with a stale swap. The request after
+    /// attaching waits on the prompt, but the mode query is answered, which
+    /// ends the read state: closing then reports the prompt instead of
+    /// ending a Neovim that holds the text.
+    func testPromptAfterPipedInputEndsTheReadState() async throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("nvmm-swap-test-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.createDirectory(
+            at: root, withIntermediateDirectories: true)
+        let file = root.appendingPathComponent("edited.txt").path
+        try Data("text\n".utf8).write(to: URL(fileURLWithPath: file))
+        let swap = ["--cmd", "set directory=\(root.path)//"]
+
+        // A Neovim that dies with a change preserved leaves a stale swap.
+        let first = try await spawnNvim(
+            ["--embed", "-u", "NONE", "-i", "NONE"] + swap + [file])
+        try await attachLinegridUI(first)
+        _ = try await first.request("nvim_command", [.string("normal! ix")])
+        _ = try await first.request("nvim_command", [.string("preserve")])
+        _ = await first.terminateChild()
+
+        let pipe = Spawn.openPipe()
+        XCTAssertEqual(pipe.error, 0)
+        _ = write(pipe.pipe.writeEnd, "piped\n", 6)
+        close(pipe.pipe.writeEnd)
+        let process = try await spawnNvim(
+            ["--embed", "-u", "NONE", "-i", "NONE"] + swap
+                + ["-o", "-", "--", root.appendingPathComponent("x").path,
+                   file],
+            standardInput: StandardInput(pipe.pipe.readEnd))
+        var options = UIOptions()
+        options.extLinegrid = true
+        let attach = Task {
+            await process.uiAttach(width: 80, height: 24, options: options,
+                                   timeout: .milliseconds(300))
+        }
+        defer { attach.cancel() }
+
+        let blocked = await waitFor(process, timeout: .seconds(5)) {
+            await $0.isBlockedAwaitingInput()
+        }
+        XCTAssertTrue(blocked)
+        XCTAssertFalse(process.readingPipedInput)
+    }
+
+    /// A Neovim stuck reading a pipe that never ends answers nothing, and
+    /// a disconnect does not end it, but terminating the child does.
+    func testPipedInputThatNeverEndsIsTerminated() async throws {
+        let (process, writer) = try await spawnNvimReadingPipe()
+        defer { close(writer) }
+        var options = UIOptions()
+        options.extLinegrid = true
+        let attach = Task {
+            await process.uiAttach(width: 80, height: 24, options: options,
+                                   timeout: .milliseconds(300))
+        }
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertTrue(process.startupUnanswered)
+
+        await process.disconnect()
+        let clock = ContinuousClock()
+        let start = clock.now
+        let termination = await process.terminateChild()
+        XCTAssertNotNil(termination)
+        XCTAssertLessThan(start.duration(to: clock.now), .seconds(3))
+        let result = await attach.value
+        XCTAssertNotEqual(result.status, .success)
+        XCTAssertFalse(process.readingPipedInput)
+    }
+
     func testUndoRedoIsUnavailableWithoutAConnection() async {
         let process = NeovimProcess()
         let outcome = await process.performUndoRedo(.undo)

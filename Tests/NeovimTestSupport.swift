@@ -51,14 +51,17 @@ extension XCTestCase {
     /// Neovim to a prompt on its way out, and with no UI to answer it the
     /// process waits there forever. `terminateChild` escalates to `SIGKILL`,
     /// which ends it whatever state it stopped in.
-    func spawnNvim(_ arguments: [String]) async throws -> NeovimProcess {
+    func spawnNvim(
+        _ arguments: [String], standardInput: StandardInput? = nil
+    ) async throws -> NeovimProcess {
         let nvim = try await bundledNvim()
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("nvmm-test-\(UUID().uuidString)")
         let process = NeovimProcess()
         try await process.spawn(
             path: nvim.path, argv: [nvim.path] + arguments,
-            env: isolatedNvimEnvironment(root: root))
+            env: isolatedNvimEnvironment(root: root),
+            standardInput: standardInput)
         addTeardownBlock {
             await process.disconnect()
             _ = await process.terminateChild()

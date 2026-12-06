@@ -52,58 +52,20 @@ let connected = withUnsafePointer(to: &address) {
 }
 guard connected == 0 else { fail("connect: \(failure(errno))") }
 
-// Read the message to EOF, keeping the descriptors that come with it. Darwin
-// aligns a cmsghdr and its data to 4 bytes, so the data follows the header.
+// Read the message to EOF, keeping the descriptors that come with it.
 var message: [UInt8] = []
 var descriptors: [Int32] = []
 var buffer = [UInt8](repeating: 0, count: 16384)
-var control = [UInt8](repeating: 0, count: 256)
 while true {
-    let count = buffer.withUnsafeMutableBytes { bytes in
-        control.withUnsafeMutableBytes { control in
-            var vector = iovec(iov_base: bytes.baseAddress,
-                               iov_len: bytes.count)
-            return withUnsafeMutablePointer(to: &vector) { vector in
-                var header = msghdr(
-                    msg_name: nil, msg_namelen: 0,
-                    msg_iov: vector, msg_iovlen: 1,
-                    msg_control: control.baseAddress,
-                    msg_controllen: socklen_t(control.count),
-                    msg_flags: 0)
-                let count = recvmsg(connection, &header, 0)
-                if count >= 0, header.msg_flags & MSG_CTRUNC != 0 {
-                    fail("too many descriptors")
-                }
-                var offset = 0
-                let headerSize = MemoryLayout<cmsghdr>.size
-                while count >= 0,
-                      offset + headerSize <= Int(header.msg_controllen) {
-                    let item = control.load(
-                        fromByteOffset: offset, as: cmsghdr.self)
-                    let length = Int(item.cmsg_len)
-                    guard length >= headerSize else { break }
-                    if item.cmsg_level == SOL_SOCKET,
-                       item.cmsg_type == SCM_RIGHTS {
-                        let end = min(offset + length,
-                                      Int(header.msg_controllen))
-                        var at = offset + headerSize
-                        while at + 4 <= end {
-                            descriptors.append(control.load(
-                                fromByteOffset: at, as: Int32.self))
-                            at += 4
-                        }
-                    }
-                    offset += (length + 3) & ~3
-                }
-                return count
-            }
-        }
+    let (count, truncated) = buffer.withUnsafeMutableBytes {
+        SocketRights.receive(connection, into: $0, descriptors: &descriptors)
     }
-    if count == 0 { break }
     if count == -1 {
         if errno == EINTR { continue }
         fail("receive: \(failure(errno))")
     }
+    if truncated { fail("too many descriptors") }
+    if count == 0 { break }
     message += buffer[0..<count]
 }
 close(connection)
@@ -118,9 +80,11 @@ let argv = message.dropLast()
     .map { String(decoding: $0, as: UTF8.self) }
 let nvim = argv[0]
 
-// nvim's stdin and stdout. dup2 clears close-on-exec on the copy. A profile
-// that closed 0, 1, and 2 leaves an end on 2, which must not stay as
-// nvim's stderr.
+// nvim's stdin and stdout. The ends arrive close-on-exec, and dup2 clears
+// that on the copy. No end sits on its target already, where dup2 would
+// keep the flag: the connection, opened first, took the lowest free
+// descriptor, so the ends came in above it. A profile that closed 0, 1,
+// and 2 leaves an end on 2, which must not stay as nvim's stderr.
 guard dup2(descriptors[0], STDIN_FILENO) != -1,
       dup2(descriptors[1], STDOUT_FILENO) != -1 else {
     fail("dup2: \(failure(errno))")

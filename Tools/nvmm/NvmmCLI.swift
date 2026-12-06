@@ -19,8 +19,8 @@ import Darwin
 import Foundation
 
 private let usage = """
-Usage:
-  nvmm [options] [file ...]
+Usage: nvmm [options] [file ...]  Edit specified file(s)
+   or: nvmm [options] -           Read text from standard input
 
 Options:
   +                 Start at end of file
@@ -36,8 +36,8 @@ Options:
   -R                Read-only mode
   --clean           Factory defaults - no user config or plugins
   --reuse           Reuse the best existing Nvmm window
-                    Cannot be combined with +cmd, -c, -d, -o, -O,
-                    -p, -R, --clean, or -f/--wait
+                    Cannot be combined with -, +cmd, -c, -d, -o,
+                    -O, -p, -R, --clean, or -f/--wait
 """
 
 @main
@@ -50,19 +50,23 @@ private struct NvmmCLI {
                 print(usage)
                 return
             }
+            if parsed.standardInput { try checkStandardInput() }
             let directory = try workingDirectory()
             var request = CLIRequest(
                 arguments: parsed.arguments, files: parsed.files,
                 workingDirectory: directory,
                 forceNewWindow: parsed.needsNewWindow, wait: parsed.wait)
             request.environment = ProcessInfo.processInfo.environment
+            request.standardInput = parsed.standardInput
             try request.validate()
             try CLIEndpoint.prepareDirectory()
 
             let descriptor = try await connectOrLaunch()
             defer { close(descriptor) }
             let client = CLIClient(descriptor: descriptor)
-            try client.send(request)
+            try client.send(
+                request,
+                standardInput: parsed.standardInput ? STDIN_FILENO : nil)
             let accepted = try client.readResponse(waitForever: false)
             try check(accepted, expected: .accepted)
             if request.wait {
@@ -182,6 +186,19 @@ private struct NvmmCLI {
             result.append(value)
         }
         return result
+    }
+
+    /// `-` hands standard input to the app, so it must be readable and not
+    /// a terminal: this exits as soon as the window opens, and Neovim would
+    /// then read keys the shell is waiting for.
+    private static func checkStandardInput() throws {
+        let flags = fcntl(STDIN_FILENO, F_GETFL)
+        guard flags != -1, flags & O_ACCMODE != O_WRONLY else {
+            throw CLIArgumentError.unreadableStandardInput
+        }
+        guard isatty(STDIN_FILENO) == 0 else {
+            throw CLIArgumentError.terminalStandardInput
+        }
     }
 
     private static func workingDirectory() throws -> String {

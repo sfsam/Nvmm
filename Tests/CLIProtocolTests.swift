@@ -38,6 +38,29 @@ final class CLIProtocolTests: XCTestCase {
         XCTAssertTrue(parsed.needsNewWindow)
     }
 
+    /// `-` asks for standard input, which always takes a new window. After
+    /// `--`, or as the value of `-c`, it is not an option.
+    func testDashReadsStandardInput() throws {
+        let parsed = try CLIArguments.parse(["-", "one", "--", "-"])
+        XCTAssertTrue(parsed.standardInput)
+        XCTAssertEqual(parsed.files, ["one", "-"])
+        XCTAssertTrue(parsed.arguments.isEmpty)
+
+        let command = try CLIArguments.parse(["-c", "-"])
+        XCTAssertFalse(command.standardInput)
+        XCTAssertEqual(command.arguments, ["-c", "-"])
+
+        // The app adds `-` itself, so a forwarded one is refused.
+        XCTAssertThrowsError(try CLIArguments.validateForwarded(["-"]))
+
+        var request = CLIRequest(arguments: [], files: ["one"],
+                                 workingDirectory: "/tmp",
+                                 forceNewWindow: false, wait: false)
+        XCTAssertFalse(request.needsNewWindow)
+        request.standardInput = true
+        XCTAssertTrue(request.needsNewWindow)
+    }
+
     func testReuseRequestsAnExistingWindow() throws {
         // Without --reuse, every invocation opens a new window.
         XCTAssertTrue(try CLIArguments.parse([]).needsNewWindow)
@@ -53,7 +76,7 @@ final class CLIProtocolTests: XCTestCase {
     func testReuseRejectsStartupOptionsAndWait() {
         let incompatible = [
             ["--wait"], ["-f"], ["--clean"], ["-d"], ["-o"], ["-O"],
-            ["-p"], ["-R"], ["+42"], ["-c", "set number"],
+            ["-p"], ["-R"], ["+42"], ["-c", "set number"], ["-"],
         ]
         for options in incompatible {
             XCTAssertThrowsError(
@@ -142,7 +165,7 @@ final class CLIProtocolTests: XCTestCase {
     // reproducing the stale-environment bug.
     func testCurrentVersionRequestWithoutEnvironmentFailsValidation() throws {
         let json = """
-        {"version": 2, "arguments": [], "files": [],
+        {"version": 3, "arguments": [], "files": [],
          "workingDirectory": "/tmp", "forceNewWindow": false, "wait": false}
         """
         let decoded = try JSONDecoder().decode(CLIRequest.self,

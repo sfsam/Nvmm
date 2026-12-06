@@ -208,6 +208,18 @@ actor NeovimProcess {
     /// not the actor, guards it, so a window can ask without waiting.
     private nonisolated let handoffStage =
         OSAllocatedUnfairLock<LaunchHandoff.Stage?>(initialState: nil)
+    /// Whether Neovim was given piped text and has answered nothing since
+    /// attaching: it reads the text at startup, answering no request until
+    /// the pipe ends. A lock, so a window can ask without waiting.
+    private nonisolated let pipedInputPending =
+        OSAllocatedUnfairLock(initialState: false)
+    /// Whether Neovim was spawned with piped text, which `uiAttach` tells it
+    /// to read. Kept apart from `pipedInputPending`, which an answer clears.
+    private var hasPipedInput = false
+    /// Whether `nvim_ui_attach` has been answered. Neovim answers requests
+    /// while it waits for the attach, before it reads anything, so only an
+    /// answer after this one shows the read is over.
+    private var pipedInputAttached = false
     /// Tasks waiting for the handoff to end.
     private var handoffWaiters: [CheckedContinuation<Void, Never>] = []
     /// Whether the handoff has ended and, if Neovim never started, the
@@ -328,15 +340,26 @@ actor NeovimProcess {
 
     /// Spawns a Neovim process and connects to it over pipes.
     /// - Throws: `NeovimSpawnError` if a pipe or the process could not be created.
+    ///
+    /// `standardInput` becomes the child's `Spawn.pipedInputDescriptor`, and
+    /// `uiAttach` tells Neovim to read it. This process's copy is closed
+    /// once the spawn is done with it.
     func spawn(path: String, argv: [String], env: [String] = [],
                baseEnvironment: [String: String]? = nil,
-               workingDirectory: String? = nil) throws {
+               workingDirectory: String? = nil,
+               standardInput: StandardInput? = nil) throws {
+        let input = standardInput?.take()
+        defer { if let input { close(input) } }
         guard state == .idle else {
             throw NeovimSpawnError(code: EISCONN, operation: "spawn")
         }
         try spawnChild(path: path, argv: argv, env: env,
                        baseEnvironment: baseEnvironment,
-                       workingDirectory: workingDirectory, handoff: nil)
+                       workingDirectory: workingDirectory,
+                       pipedInput: input ?? -1, handoff: nil)
+        let piped = input != nil
+        hasPipedInput = piped
+        pipedInputPending.withLock { $0 = piped }
     }
 
     /// Spawns `path`, a command that execs the nvmm-handoff helper, and
@@ -375,6 +398,7 @@ actor NeovimProcess {
     private func spawnChild(
         path: String, argv: [String], env: [String],
         baseEnvironment: [String: String]?, workingDirectory: String?,
+        pipedInput: Int32 = -1,
         handoff: (server: LaunchHandoff, nvimArgv: [String])?
     ) throws {
         let read = Spawn.openPipe()
@@ -408,7 +432,8 @@ actor NeovimProcess {
 
         // A handoff child gets /dev/null until the helper takes the ends.
         var streams = Spawn.Streams(input: childEnds[0], output: childEnds[1],
-                                    error: standardError.pipe.writeEnd)
+                                    error: standardError.pipe.writeEnd,
+                                    pipedInput: pipedInput)
         var null: Int32 = -1
         if handoff != nil {
             null = Darwin.open("/dev/null", O_RDWR | O_CLOEXEC)
@@ -472,6 +497,26 @@ actor NeovimProcess {
     /// in it yet.
     nonisolated var neovimNotStarted: Bool {
         handoffStage.withLock { $0 != nil && $0 != .sent }
+    }
+
+    /// Whether Neovim is still reading the piped text it was spawned with,
+    /// so far as anyone can tell: it has answered nothing since attaching.
+    nonisolated var readingPipedInput: Bool {
+        pipedInputPending.withLock { $0 }
+    }
+
+    /// Notes an answer from Neovim, which after the attach means it is done
+    /// reading piped text. It may have stopped at a prompt after reading,
+    /// holding back the request `uiAttach` waits on but answering a fast one.
+    func noteAnswered() {
+        guard pipedInputAttached else { return }
+        pipedInputPending.withLock { $0 = false }
+    }
+
+    /// Whether Neovim cannot answer yet, with nothing in it the user could
+    /// have changed: it has not started, or is still reading piped text.
+    nonisolated var startupUnanswered: Bool {
+        neovimNotStarted || readingPipedInput
     }
 
     /// Returns once Neovim may have started, or once the launch has ended
@@ -913,7 +958,7 @@ actor NeovimProcess {
     /// could silently discard work.
     func hasUnsavedBuffers() async -> Bool {
         // A Neovim that has not started has nothing to save.
-        if neovimNotStarted { return false }
+        if startupUnanswered { return false }
         let expr = "len(filter(map(getbufinfo(), 'v:val.changed'), 'v:val'))"
         // Bounded: a Neovim wedged in a plugin or prompt would otherwise never
         // answer, and this runs before the quit drain's own deadline, leaving
@@ -1288,6 +1333,8 @@ extension NeovimProcess {
             })
         ui = controller
 
+        // Once this returns, Neovim has answered, or never will.
+        defer { pipedInputPending.withLock { $0 = false } }
         await waitForHandoff()
         let deadline = ContinuousClock.now.advanced(by: timeout)
 
@@ -1340,8 +1387,14 @@ extension NeovimProcess {
                 startupOutcome, String(localized: "Startup setup"))
         }
 
-        let attachOptions = supportedOptions(requested: options,
+        var attachOptions = supportedOptions(requested: options,
                                              supported: capabilities.uiOptions)
+        // Not listed among the UI options, but every supported Neovim has it.
+        if hasPipedInput {
+            attachOptions.append((.string("stdin_fd"),
+                                  .int(MPInteger(Int64(
+                                      Spawn.pipedInputDescriptor)))))
+        }
         let attachArgs: [MPValue] = [.int(MPInteger(width)),
                                      .int(MPInteger(height)), .map(attachOptions)]
         startupPromptVisible = false
@@ -1353,6 +1406,7 @@ extension NeovimProcess {
             return attachFailure(
                 attachOutcome, String(localized: "UI attachment"))
         }
+        pipedInputAttached = true
 
         let setupScripts = [
             (String(localized: "Document-state setup"),
@@ -1365,9 +1419,16 @@ extension NeovimProcess {
         for (operation, lua) in setupScripts {
             let drawTick = ui?.globalGrid.drawTick ?? 0
             let setupDeadline = ContinuousClock.now.advanced(by: timeout)
+            // Neovim reads piped text after attaching, answering nothing
+            // until the pipe ends, however long the writer takes. The first
+            // request after attaching waits that out; the rest are answered
+            // once it has been.
+            let outlastsDeadline = readingPipedInput
             let outcome = await requestWaitingForStartupInput(
                 "nvim_exec_lua", [.string(lua), .array([])],
-                after: drawTick, until: setupDeadline)
+                after: drawTick, until: setupDeadline,
+                outlastsDeadline: outlastsDeadline)
+            pipedInputPending.withLock { $0 = false }
             guard case .response(let response) = outcome,
                   !response.isError else {
                 await abandonGUIStartup(channelID: capabilities.channelID)
@@ -1807,11 +1868,14 @@ extension NeovimProcess {
 
     /// Waits through startup input without hiding it behind an RPC timeout. A
     /// new prompt-mode grid or a reported input wait makes the current grid
-    /// safe to reveal while the original request remains pending.
+    /// safe to reveal while the original request remains pending. With
+    /// `outlastsDeadline`, the request keeps waiting past its deadline even
+    /// without either.
     private func requestWaitingForStartupInput(
         _ method: String, _ arguments: [MPValue],
         after drawTick: UInt64,
-        until deadline: ContinuousClock.Instant
+        until deadline: ContinuousClock.Instant,
+        outlastsDeadline: Bool = false
     ) async -> AttachOutcome {
         let remaining = ContinuousClock.now.duration(to: deadline)
         if remaining <= .zero { return .timedOut }
@@ -1822,7 +1886,8 @@ extension NeovimProcess {
             }
             group.addTask {
                 do { try await Task.sleep(for: remaining) } catch { return nil }
-                guard await self.showStartupInput(after: drawTick) else {
+                guard await self.showStartupInput(after: drawTick)
+                        || outlastsDeadline else {
                     return .timedOut
                 }
                 return nil

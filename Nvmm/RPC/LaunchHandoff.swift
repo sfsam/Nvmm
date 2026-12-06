@@ -180,7 +180,7 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
 
         // All but the last byte first. A failure here sends no ends, and
         // the helper refuses a message without them.
-        guard var last = message.last else { return false }
+        guard let last = message.last else { return false }
         let body = message.count - 1
         let wrote = message.withUnsafeBytes { bytes in
             var sent = 0
@@ -196,43 +196,8 @@ nonisolated final class LaunchHandoff: @unchecked Sendable {
         }
         guard wrote else { return false }
 
-        // A cmsghdr, then the descriptors. Darwin aligns both to 4 bytes,
-        // so the data starts right after the header.
-        let header = MemoryLayout<cmsghdr>.size
-        let length = header + MemoryLayout<Int32>.size * pipeEnds.count
-        var control = [UInt8](repeating: 0, count: length)
-        control.withUnsafeMutableBytes { raw in
-            raw.storeBytes(
-                of: cmsghdr(cmsg_len: socklen_t(length),
-                            cmsg_level: SOL_SOCKET, cmsg_type: SCM_RIGHTS),
-                as: cmsghdr.self)
-            for (index, fd) in pipeEnds.enumerated() {
-                raw.storeBytes(
-                    of: fd,
-                    toByteOffset: header + MemoryLayout<Int32>.size * index,
-                    as: Int32.self)
-            }
-        }
-
         // Then the last byte, with the ends.
         onStage?(.sending)
-        return withUnsafeMutableBytes(of: &last) { byte in
-            control.withUnsafeMutableBytes { control in
-                var vector = iovec(iov_base: byte.baseAddress, iov_len: 1)
-                return withUnsafeMutablePointer(to: &vector) { vector in
-                    var header = msghdr(
-                        msg_name: nil, msg_namelen: 0,
-                        msg_iov: vector, msg_iovlen: 1,
-                        msg_control: control.baseAddress,
-                        msg_controllen: socklen_t(control.count),
-                        msg_flags: 0)
-                    var sent: Int
-                    repeat {
-                        sent = sendmsg(connection, &header, 0)
-                    } while sent == -1 && errno == EINTR
-                    return sent != -1
-                }
-            }
-        }
+        return SocketRights.send(last, with: pipeEnds, on: connection) != -1
     }
 }

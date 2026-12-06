@@ -268,6 +268,7 @@ extension NeovimProcess {
             }
             let first = await group.next() ?? .transport(.connectionClosed)
             group.cancelAll()
+            if case .response = first { noteAnswered() }
             return first
         }
     }

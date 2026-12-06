@@ -72,7 +72,8 @@ struct ControlServerLimits {
 
 @MainActor
 final class ControlServer {
-    typealias Handler = @MainActor (CLIRequest, CLIResponseChannel) -> Void
+    typealias Handler =
+        @MainActor (CLIRequest, StandardInput?, CLIResponseChannel) -> Void
     typealias AcceptClient = @MainActor (Int32) -> Int32
 
     private enum AcceptState {
@@ -254,8 +255,8 @@ final class ControlServer {
             let connection = ControlConnection(
                 descriptor: client,
                 preRequestIdleTimeout: limits.preRequestIdleTimeout,
-                receive: { [weak self] request, channel in
-                    self?.receive(request, channel)
+                receive: { [weak self] request, input, channel in
+                    self?.receive(request, input, channel)
                 },
                 requestComplete: { [weak self] connection in
                     self?.releasePending(connection)
@@ -322,11 +323,14 @@ final class ControlServer {
         source.resume()
     }
 
-    private func receive(_ request: CLIRequest,
+    private func receive(_ request: CLIRequest, _ input: StandardInput?,
                          _ channel: CLIResponseChannel) {
         do {
             try request.validate()
-            handler(request, channel)
+            guard (request.standardInput == true) == (input != nil) else {
+                throw CLIProtocolError.mismatchedStandardInput
+            }
+            handler(request, input, channel)
         } catch let error as CLIProtocolError {
             channel.error(error.message)
         } catch {
@@ -339,7 +343,7 @@ final class ControlServer {
 private final class ControlConnection {
     let descriptor: Int32
     private let receive:
-        @MainActor (CLIRequest, CLIResponseChannel) -> Void
+        @MainActor (CLIRequest, StandardInput?, CLIResponseChannel) -> Void
     private let preRequestIdleTimeout: TimeInterval
     private let didCompleteRequest: @MainActor (ControlConnection) -> Void
     private let didFinish: @MainActor (ControlConnection) -> Void
@@ -347,6 +351,9 @@ private final class ControlConnection {
     private var readingSuspended = false
     private var deadline: DispatchSourceTimer?
     private var input = Data()
+    // Owned here until the request is handed on, so every other way the
+    // connection ends closes them.
+    private var descriptors: [StandardInput] = []
     private var awaitingRequest = true
     private var finished = false
     private lazy var channel = CLIResponseChannel(self)
@@ -354,7 +361,8 @@ private final class ControlConnection {
     init(
         descriptor: Int32,
         preRequestIdleTimeout: TimeInterval,
-        receive: @escaping @MainActor (CLIRequest, CLIResponseChannel) -> Void,
+        receive: @escaping @MainActor (
+            CLIRequest, StandardInput?, CLIResponseChannel) -> Void,
         requestComplete: @escaping @MainActor (ControlConnection) -> Void,
         finish: @escaping @MainActor (ControlConnection) -> Void
     ) {
@@ -418,6 +426,7 @@ private final class ControlConnection {
         if readingSuspended { source?.resume() }
         source?.cancel()
         source = nil
+        descriptors.removeAll()
         if awaitingRequest {
             awaitingRequest = false
             didCompleteRequest(self)
@@ -436,7 +445,17 @@ private final class ControlConnection {
     private func readRequest() {
         var buffer = [UInt8](repeating: 0, count: 8_192)
         while true {
-            let count = Darwin.read(descriptor, &buffer, buffer.count)
+            var received: [Int32] = []
+            let (count, truncated) = buffer.withUnsafeMutableBytes {
+                SocketRights.receive(descriptor, into: $0,
+                                     descriptors: &received)
+            }
+            descriptors += received.map(StandardInput.init)
+            if truncated || descriptors.count > 1 {
+                channel.error(
+                    "Control request carries too many descriptors.")
+                return
+            }
             if count > 0 {
                 // Earlier reads held no newline, so search only this one.
                 let readStart = input.endIndex
@@ -461,7 +480,9 @@ private final class ControlConnection {
                     // Handlers enqueue asynchronous application work and
                     // return promptly before this releases the pending slot.
                     defer { completeRequest() }
-                    receive(request, channel)
+                    let standardInput = descriptors.first
+                    descriptors = []
+                    receive(request, standardInput, channel)
                 } catch {
                     channel.error("Control request is not valid JSON.")
                 }

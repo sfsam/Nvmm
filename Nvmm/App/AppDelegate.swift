@@ -63,8 +63,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // without a control channel; and the socket would outlive the host.
         guard !Self.isTestHost else { return }
         do {
-            controlServer = try ControlServer { [weak self] request, channel in
-                self?.handleCLIRequest(request, channel: channel)
+            controlServer = try ControlServer {
+                [weak self] request, input, channel in
+                self?.handleCLIRequest(request, input: input, channel: channel)
             }
         } catch let error as CLIError {
             Log.control.error("Control server unavailable: \(error.message)")
@@ -329,7 +330,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     // MARK: - Command-line helper
 
+    /// `input` comes only with a request that needs a new window.
     private func handleCLIRequest(_ request: CLIRequest,
+                                  input: StandardInput?,
                                   channel: CLIResponseChannel) {
         // The request is now synchronously registering any window it needs, so
         // the cold-start guard must not suppress a later Dock reopen.
@@ -340,7 +343,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate(ignoringOtherApps: true)
         let candidates = windows
         if candidates.isEmpty || request.needsNewWindow {
-            openCLIWindow(request, channel: channel,
+            openCLIWindow(request, input: input, channel: channel,
                           cascadingFrom: candidates.last)
             return
         }
@@ -378,6 +381,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func openCLIWindow(_ request: CLIRequest,
+                               input: StandardInput? = nil,
                                channel: CLIResponseChannel,
                                cascadingFrom source: WindowController?) {
         let controller = makeRegisteredController(cascadingFrom: source)
@@ -387,7 +391,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         controller.start(files: request.files,
                          directory: request.workingDirectory,
                          arguments: request.arguments,
-                         environment: request.environment) { outcome in
+                         environment: request.environment,
+                         standardInput: input) { outcome in
             switch outcome {
             case .started:
                 channel.accepted(wait: request.wait)

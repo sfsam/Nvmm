@@ -20,8 +20,8 @@ import Darwin
 import Foundation
 
 nonisolated enum CLIProtocol {
-    // v2 added the required request environment.
-    static let version = 2
+    // v2 added the required request environment; v3, standard input.
+    static let version = 3
     // Large enough for a request that carries a complete environment, with
     // room for the growth JSON string escapes add.
     static let maximumRequestBytes = 8 << 20
@@ -155,26 +155,36 @@ nonisolated struct CLIClient {
         self.descriptor = descriptor
     }
 
-    func send(_ request: CLIRequest) throws {
+    /// Writes the request. `standardInput`, when given, rides on its last
+    /// byte, so only a whole request carries it.
+    func send(_ request: CLIRequest, standardInput: Int32? = nil) throws {
         let data = try request.encodedLine(
             maximumBytes: CLIProtocol.maximumRequestBytes)
+        // The app has closed its end; its reply, if it sent one, is still
+        // waiting to be read. Darwin reports the closed peer as any of these,
+        // depending on how far its close had got.
+        func peerClosed() -> Bool {
+            errno == EPIPE || errno == ECONNRESET || errno == ENOTCONN
+        }
+        let body = standardInput == nil ? data.count : data.count - 1
         try data.withUnsafeBytes { bytes in
             var offset = 0
-            while offset < bytes.count {
+            while offset < body {
                 let count = Darwin.write(descriptor,
                                          bytes.baseAddress! + offset,
-                                         bytes.count - offset)
+                                         body - offset)
                 if count == -1 {
                     if errno == EINTR { continue }
-                    // The app has closed its end; its reply, if it sent one,
-                    // is still waiting to be read. Darwin reports the closed
-                    // peer as any of these, depending on how far its close
-                    // had got.
-                    if errno == EPIPE || errno == ECONNRESET
-                        || errno == ENOTCONN { return }
+                    if peerClosed() { return }
                     throw CLIError(String(cString: strerror(errno)))
                 }
                 offset += count
+            }
+            guard let standardInput else { return }
+            guard SocketRights.send(bytes[body], with: [standardInput],
+                                    on: descriptor) != -1
+                    || peerClosed() else {
+                throw CLIError(String(cString: strerror(errno)))
             }
         }
     }
@@ -254,6 +264,10 @@ nonisolated struct CLIRequest: Codable, Sendable, Equatable {
     // version mismatch; v2 validation requires the field. An empty
     // dictionary is a valid, intentionally empty environment.
     var environment: [String: String]? = nil
+    // True when the helper's standard input comes with the request, for
+    // Neovim to read as text. Optional for the same reason as `environment`;
+    // nil means false.
+    var standardInput: Bool? = nil
 
     func validate() throws {
         guard version == CLIProtocol.version else {
@@ -289,7 +303,7 @@ nonisolated struct CLIRequest: Codable, Sendable, Equatable {
     }
 
     var needsNewWindow: Bool {
-        forceNewWindow || wait || !arguments.isEmpty
+        forceNewWindow || wait || !arguments.isEmpty || standardInput == true
     }
 
     var absoluteFiles: [String] {
@@ -326,6 +340,7 @@ nonisolated enum CLIProtocolError: Error, Sendable, Equatable {
     case invalidEnvironment
     case missingEnvironment
     case oversizedRequest
+    case mismatchedStandardInput
 
     var message: String {
         switch self {
@@ -341,6 +356,8 @@ nonisolated enum CLIProtocolError: Error, Sendable, Equatable {
             "The request does not contain an environment."
         case .oversizedRequest:
             "The request is too large."
+        case .mismatchedStandardInput:
+            "The request's standard input did not arrive as declared."
         }
     }
 }
@@ -351,6 +368,7 @@ nonisolated struct CLIArguments: Sendable, Equatable {
     var reuseWindow = false
     var wait = false
     var showHelp = false
+    var standardInput = false
 
     var needsNewWindow: Bool {
         !reuseWindow
@@ -364,6 +382,8 @@ nonisolated struct CLIArguments: Sendable, Equatable {
             let value = values[index]
             if options && value == "--" {
                 options = false
+            } else if options && value == "-" {
+                result.standardInput = true
             } else if options && value.hasPrefix("+") {
                 result.arguments.append(value)
             } else if options && value.hasPrefix("--") {
@@ -374,7 +394,7 @@ nonisolated struct CLIArguments: Sendable, Equatable {
                 case "--reuse": result.reuseWindow = true
                 default: throw CLIArgumentError.unknownOption(value)
                 }
-            } else if options && value.hasPrefix("-") && value != "-" {
+            } else if options && value.hasPrefix("-") {
                 try parseShort(value, values: values, index: &index,
                                result: &result)
             } else {
@@ -382,8 +402,8 @@ nonisolated struct CLIArguments: Sendable, Equatable {
             }
             index += 1
         }
-        if result.reuseWindow &&
-            (result.wait || !result.arguments.isEmpty) {
+        if result.reuseWindow && (result.wait || result.standardInput
+                                  || !result.arguments.isEmpty) {
             throw CLIArgumentError.incompatibleReuse
         }
         return result
@@ -436,6 +456,8 @@ nonisolated enum CLIArgumentError: Error, Sendable, Equatable {
     case unknownOption(String)
     case missingValue(String)
     case incompatibleReuse
+    case unreadableStandardInput
+    case terminalStandardInput
 
     var message: String {
         switch self {
@@ -444,6 +466,11 @@ nonisolated enum CLIArgumentError: Error, Sendable, Equatable {
             "Option \(option) requires an argument."
         case .incompatibleReuse:
             "Option --reuse cannot be combined with this option. See --help."
+        case .unreadableStandardInput:
+            "Option - needs readable standard input."
+        case .terminalStandardInput:
+            "Option - reads piped or redirected text, "
+                + "but standard input is a terminal."
         }
     }
 }

@@ -41,6 +41,13 @@ final class NeovimBundleTests: XCTestCase {
                 expected, label)
         }
 
+        // Piped text goes ahead of the files, so Neovim starts in it.
+        XCTAssertEqual(
+            WindowController.neovimArguments(
+                options: ["-R"], files: ["one"], openFilesInBuffers: true,
+                readsStandardInput: true),
+            ["--embed", "-R", "-", "--", "one"])
+
         // A forwarded layout option owns the layout slot. Adding the
         // preference's -p alongside -d would open one file per tab, leaving
         // nothing to diff.

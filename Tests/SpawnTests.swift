@@ -112,6 +112,34 @@ final class SpawnTests: XCTestCase {
         XCTAssertEqual(termination, .exited(status: 0))
     }
 
+    /// Piped input lands on descriptor 3. Without it, descriptor 3 is closed
+    /// in the child even when this process has one open there.
+    func testPipedInputLandsOnDescriptorThree() async throws {
+        let input = Spawn.openPipe()
+        XCTAssertEqual(input.error, 0)
+        _ = write(input.pipe.writeEnd, "piped\n", 6)
+        close(input.pipe.writeEnd)
+        let piped = Spawn.spawn(
+            path: "/bin/sh",
+            argv: ["/bin/sh", "-c", "read line <&3 && [ \"$line\" = piped ]"],
+            env: [], workingDirectory: nil,
+            streams: Spawn.Streams(pipedInput: input.pipe.readEnd))
+        close(input.pipe.readEnd)
+        XCTAssertEqual(piped.error, 0)
+        let pipedEnd = await Spawn.wait(forChild: piped.pid)
+        XCTAssertEqual(pipedEnd, .exited(status: 0))
+
+        guard fcntl(Spawn.pipedInputDescriptor, F_GETFD) != -1 else {
+            throw XCTSkip("descriptor 3 is not open in the test host")
+        }
+        let plain = Spawn.spawn(
+            path: "/bin/sh", argv: ["/bin/sh", "-c", "! [ -e /dev/fd/3 ]"],
+            env: [], workingDirectory: nil, streams: Spawn.Streams())
+        XCTAssertEqual(plain.error, 0)
+        let plainEnd = await Spawn.wait(forChild: plain.pid)
+        XCTAssertEqual(plainEnd, .exited(status: 0))
+    }
+
     /// The environment a spawned `/usr/bin/env` reports, one entry per line.
     /// `env` reports what it was handed; a shell would rebuild its own
     /// environment first, and report one entry either way.

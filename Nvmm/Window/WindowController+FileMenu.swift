@@ -283,6 +283,10 @@ extension WindowController {
         // and let the user cancel the pending input first. A mapping pause is
         // ended instead, before the modified set is read.
         guard await !refuseIfBlocked(process) else { return }
+        // Still reading piped text, as the check above found when it got no
+        // answer: the user cannot have changed anything yet. An answer means
+        // the read is over, and the text is asked about like any buffer.
+        if process.readingPipedInput { return endLaunch(process) }
         guard var pending = await process.modifiedBuffers() else { return NSSound.beep() }
         var discarded: [ModifiedBuffer] = []
 
@@ -340,7 +344,7 @@ extension WindowController {
     private func deleteCurrentBuffer() async {
         guard let process, !expectsDisconnect else { return }
         // Before Neovim starts, the window is all there is to close.
-        if process.neovimNotStarted {
+        if process.startupUnanswered {
             return await closeAfterSavingBuffers()
         }
         // Neovim blocked awaiting input answers no requests, so the buffer

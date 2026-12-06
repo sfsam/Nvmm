@@ -360,6 +360,8 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     private var startupArguments: [String] = []
     private var startupDirectory: String?
     private var startupEnvironment: [String: String]?
+    /// Piped text for the first spawn to read, handed on when it launches.
+    private var startupStandardInput: StandardInput?
 
     /// How this window reaches Neovim: spawn an embedded process, or connect to
     /// one already running (a `:connect`/`:restart` handoff, or the "Connect to
@@ -466,6 +468,8 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     /// request. Nil identifies a native window, whose login shell inherits
     /// the app environment and sources the user's profile.
     ///
+    /// `standardInput` is text for Neovim to read, as with `cmd | nvim -`.
+    ///
     /// `onStartup` receives the first attempt's result: `.started` once the
     /// child exists, or the failure. It runs before any alert, and may run
     /// before this returns. A window that closes first reports a failure.
@@ -473,12 +477,14 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     func start(files: [String] = [], directory: String? = nil,
                arguments: [String] = [],
                environment: [String: String]? = nil,
+               standardInput: StandardInput? = nil,
                onStartup: ((WindowStartupOutcome) -> Void)? = nil) {
         startupHandler = onStartup
         startupFiles = files
         startupArguments = arguments
         startupDirectory = directory
         startupEnvironment = environment
+        startupStandardInput = standardInput
         source = .spawn
         launch()
     }
@@ -826,14 +832,18 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     /// `+` or `-` opens as the file it is rather than being read as a command
     /// or an option. Neovim then treats a lone `-` as a file too, which is
     /// what it has to be here: standard input belongs to the RPC transport.
+    /// `readsStandardInput` adds `-` ahead of the files, so the piped text
+    /// is the buffer Neovim starts in.
     nonisolated static func neovimArguments(
-        options: [String], files: [String], openFilesInBuffers: Bool
+        options: [String], files: [String], openFilesInBuffers: Bool,
+        readsStandardInput: Bool = false
     ) -> [String] {
         var arguments = ["--embed"]
         if !files.isEmpty, !openFilesInBuffers, !forwardsLayout(options) {
             arguments.append("-p")
         }
         arguments += options
+        if readsStandardInput { arguments.append("-") }
         if !files.isEmpty {
             arguments.append("--")
             arguments += files
@@ -861,7 +871,8 @@ final class WindowController: NSWindowController, NSWindowDelegate,
 
     private func neovimArguments() -> [String] {
         Self.neovimArguments(options: startupArguments, files: startupFiles,
-                             openFilesInBuffers: Settings.openFilesInBuffers)
+                             openFilesInBuffers: Settings.openFilesInBuffers,
+                             readsStandardInput: startupStandardInput != nil)
     }
 
     /// Resolves a startup directory without consulting the app's cwd or
@@ -895,7 +906,8 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     /// so the task need not touch the main actor to build them.
     private enum LaunchPlan: Sendable {
         case spawn(launch: NeovimLaunch, directory: String,
-                   environment: [String: String]?)
+                   environment: [String: String]?,
+                   standardInput: StandardInput?)
         case connect(address: String)
     }
 
@@ -938,7 +950,9 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             }
             if Settings.useCustomNeovim { customNeovim = nvimPath }
             plan = .spawn(launch: launch, directory: workingDirectory(),
-                          environment: startupEnvironment)
+                          environment: startupEnvironment,
+                          standardInput: startupStandardInput)
+            startupStandardInput = nil
         case .remote(let address):
             plan = .connect(address: address)
         }
@@ -1006,12 +1020,15 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             do {
                 switch plan {
                 case .spawn(.direct(let argv), let directory,
-                            let environment):
+                            let environment, let input):
                     try await process.spawn(path: argv[0], argv: argv,
                                             baseEnvironment: environment,
-                                            workingDirectory: directory)
+                                            workingDirectory: directory,
+                                            standardInput: input)
+                // Only a control request brings piped text, and its
+                // environment always makes the launch direct.
                 case .spawn(.loginShell(let shell, let helper, let nvimArgv),
-                            let directory, let environment):
+                            let directory, let environment, _):
                     try await process.spawnWithHandoff(
                         path: shell,
                         argv: {
@@ -1291,22 +1308,29 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             return
         }
         // Before Neovim starts there is nothing to quit.
-        if let process, process.neovimNotStarted {
+        if let process, process.startupUnanswered {
             endLaunch(process)
             return
         }
         enqueue(.quit(force: force))
     }
 
-    /// Ends a launch whose login shell is still running the profile, then
-    /// closes the window once the shell has ended, so an app that quits
-    /// next does not leave the shell running. A Neovim that started
-    /// meanwhile exits on the disconnect.
+    /// Ends a launch whose login shell is still running the profile, or
+    /// whose Neovim is still reading piped text, then closes the window
+    /// once the child has ended, so an app that quits next does not leave
+    /// it running. A Neovim that started meanwhile exits on the disconnect,
+    /// but one reading piped text does not notice it, and only a signal
+    /// ends that read.
     func endLaunch(_ process: NeovimProcess) {
         expectsDisconnect = true
+        let reading = process.readingPipedInput
         Task {
             await process.disconnect()
-            _ = await process.childTermination()
+            if reading {
+                _ = await process.terminateChild()
+            } else {
+                _ = await process.childTermination()
+            }
             self.handleDisconnect()
         }
     }

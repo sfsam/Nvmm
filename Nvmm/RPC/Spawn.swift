@@ -13,6 +13,7 @@
 import Darwin
 import Dispatch
 import Foundation
+import os
 
 /// Quotes one argument for a `/bin/sh` command line.
 ///
@@ -63,8 +64,35 @@ nonisolated func parseRPCAddress(_ value: String) -> RPCAddress {
     return .unix(path: value)
 }
 
+/// A descriptor that becomes a spawned Neovim's piped text, as with
+/// `cmd | nvim -`. It is closed when released, unless taken first, so no path
+/// that drops it can leak it.
+nonisolated final class StandardInput: Sendable {
+    private let descriptor: OSAllocatedUnfairLock<Int32>
+
+    init(_ descriptor: Int32) {
+        self.descriptor = OSAllocatedUnfairLock(initialState: descriptor)
+    }
+
+    deinit {
+        if let fd = take() { close(fd) }
+    }
+
+    /// The descriptor, now the caller's to close, or nil once taken.
+    func take() -> Int32? {
+        descriptor.withLock { fd in
+            defer { fd = -1 }
+            return fd == -1 ? nil : fd
+        }
+    }
+}
+
 /// Process and socket plumbing for the RPC transport.
 nonisolated enum Spawn {
+    /// Where a child finds its piped text: Neovim's `stdin_fd`, the same
+    /// descriptor its own terminal UI passes.
+    static let pipedInputDescriptor: Int32 = 3
+
     private static let tcpConnectTimeoutMilliseconds: Int32 = 5_000
 
     /// A child process's standard streams. A stream left at -1 is inherited
@@ -74,6 +102,9 @@ nonisolated enum Spawn {
         var input: Int32 = -1
         var output: Int32 = -1
         var error: Int32 = -1
+        /// Duplicated onto `pipedInputDescriptor`. Unlike the others, -1
+        /// leaves that descriptor closed rather than inherited.
+        var pipedInput: Int32 = -1
     }
 
     /// The two ends of a pipe created by `openPipe`.
@@ -162,8 +193,12 @@ nonisolated enum Spawn {
             if code != 0 { return Result(pid: 0, error: code) }
         }
 
-        let placements: [(source: Int32, target: Int32)] =
+        var placements: [(source: Int32, target: Int32)] =
             [(streams.input, 0), (streams.output, 1), (streams.error, 2)]
+        // After the standard streams, whose sources may sit on this target.
+        if streams.pipedInput != -1 {
+            placements.append((streams.pipedInput, pipedInputDescriptor))
+        }
         for (source, target) in placements {
             let code: Int32
             if source == target {

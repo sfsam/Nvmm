@@ -15,7 +15,7 @@ final class ControlServerTests: XCTestCase {
         let endpoint = try TestEndpoint()
         defer { endpoint.remove() }
         let server = try ControlServer(path: endpoint.socketPath) {
-            request, channel in
+            request, _, channel in
             XCTAssertEqual(request.files, ["new-file"])
             channel.accepted(wait: request.wait)
             channel.closed()
@@ -37,7 +37,7 @@ final class ControlServerTests: XCTestCase {
         let endpoint = try TestEndpoint()
         defer { endpoint.remove() }
         let server = try ControlServer(path: endpoint.socketPath) {
-            _, _ in XCTFail("Invalid request reached the app handler")
+            _, _, _ in XCTFail("Invalid request reached the app handler")
         }
         defer { server.stop() }
 
@@ -59,7 +59,7 @@ final class ControlServerTests: XCTestCase {
         try Self.leaveStaleSocket(at: endpoint.socketPath)
 
         let server = try ControlServer(path: endpoint.socketPath) {
-            _, channel in channel.accepted(wait: false)
+            _, _, channel in channel.accepted(wait: false)
         }
         server.stop()
     }
@@ -73,7 +73,7 @@ final class ControlServerTests: XCTestCase {
             preRequestIdleTimeout: 0.05,
             descriptorRetryInterval: 0.05)
         let server = try ControlServer(path: endpoint.socketPath,
-                                       limits: limits) { _, _ in
+                                       limits: limits) { _, _, _ in
             XCTFail("Idle connection reached the handler")
         }
         defer { server.stop() }
@@ -97,7 +97,7 @@ final class ControlServerTests: XCTestCase {
             preRequestIdleTimeout: 2,
             descriptorRetryInterval: 0.05)
         let server = try ControlServer(path: endpoint.socketPath,
-                                       limits: limits) { _, channel in
+                                       limits: limits) { _, _, channel in
             channel.accepted(wait: false)
         }
         defer { server.stop() }
@@ -133,7 +133,7 @@ final class ControlServerTests: XCTestCase {
             preRequestIdleTimeout: 0.03,
             descriptorRetryInterval: 0.05)
         let server = try ControlServer(path: endpoint.socketPath,
-                                       limits: limits) { _, channel in
+                                       limits: limits) { _, _, channel in
             Task {
                 try? await Task.sleep(for: .milliseconds(100))
                 channel.accepted(wait: false)
@@ -156,7 +156,7 @@ final class ControlServerTests: XCTestCase {
             descriptorRetryInterval: 0.05)
         var waitAccepted = false
         let server = try ControlServer(path: endpoint.socketPath,
-                                       limits: limits) { request, channel in
+                                       limits: limits) { request, _, channel in
             channel.accepted(wait: request.wait)
             if request.wait {
                 waitAccepted = true
@@ -199,7 +199,7 @@ final class ControlServerTests: XCTestCase {
                     }
                     return Darwin.accept(descriptor, nil, nil)
                 },
-                handler: { _, channel in
+                handler: { _, _, channel in
                     channel.accepted(wait: false)
                 })
 
@@ -231,7 +231,7 @@ final class ControlServerTests: XCTestCase {
                 }
                 return Darwin.accept(descriptor, nil, nil)
             },
-            handler: { _, channel in
+            handler: { _, _, channel in
                 channel.accepted(wait: false)
             })
         defer { server.stop() }
@@ -268,7 +268,7 @@ final class ControlServerTests: XCTestCase {
                 errno = EMFILE
                 return -1
             },
-            handler: { _, _ in XCTFail("Request was accepted") })
+            handler: { _, _, _ in XCTFail("Request was accepted") })
 
         let descriptor = try Self.connect(to: endpoint.socketPath)
         defer { close(descriptor) }
@@ -279,6 +279,75 @@ final class ControlServerTests: XCTestCase {
         XCTAssertEqual(errno, ENOENT)
     }
 
+    /// A request's standard input rides on its last byte and reaches the
+    /// handler readable.
+    @MainActor
+    func testStandardInputArrivesWithTheRequest() async throws {
+        let endpoint = try TestEndpoint()
+        defer { endpoint.remove() }
+        var received: String?
+        let server = try ControlServer(path: endpoint.socketPath) {
+            _, input, channel in
+            if let fd = input?.take() {
+                var buffer = [UInt8](repeating: 0, count: 64)
+                let count = read(fd, &buffer, buffer.count)
+                received = String(decoding: buffer[0..<max(count, 0)],
+                                  as: UTF8.self)
+                close(fd)
+            }
+            channel.accepted(wait: false)
+        }
+        defer { server.stop() }
+        let pipe = Spawn.openPipe()
+        XCTAssertEqual(pipe.error, 0)
+        defer { close(pipe.pipe.readEnd) }
+        _ = Darwin.write(pipe.pipe.writeEnd, "piped\n", 6)
+        close(pipe.pipe.writeEnd)
+
+        var request = Self.request()
+        request.standardInput = true
+        let responses = try await Self.exchangeAsync(
+            request, path: endpoint.socketPath,
+            standardInput: pipe.pipe.readEnd)
+
+        XCTAssertEqual(responses, [.accepted])
+        XCTAssertEqual(received, "piped\n")
+    }
+
+    /// Standard input must arrive exactly when the request declares it. A
+    /// descriptor the request did not declare is closed.
+    @MainActor
+    func testStandardInputMustMatchTheRequest() async throws {
+        let endpoint = try TestEndpoint()
+        defer { endpoint.remove() }
+        let server = try ControlServer(path: endpoint.socketPath) {
+            _, _, _ in XCTFail("Mismatched request was accepted")
+        }
+        defer { server.stop() }
+        let mismatch = CLIResponse.error(
+            CLIProtocolError.mismatchedStandardInput.message)
+
+        var declared = Self.request()
+        declared.standardInput = true
+        let missing = try await Self.exchangeAsync(
+            declared, path: endpoint.socketPath)
+        XCTAssertEqual(missing, [mismatch])
+
+        let pipe = Spawn.openPipe()
+        XCTAssertEqual(pipe.error, 0)
+        defer { close(pipe.pipe.writeEnd) }
+        _ = fcntl(pipe.pipe.writeEnd, F_SETNOSIGPIPE, 1)
+        let unexpected = try await Self.exchangeAsync(
+            Self.request(), path: endpoint.socketPath,
+            standardInput: pipe.pipe.readEnd)
+        XCTAssertEqual(unexpected, [mismatch])
+
+        // With this copy closed too, no reader is left.
+        close(pipe.pipe.readEnd)
+        XCTAssertEqual(Darwin.write(pipe.pipe.writeEnd, "x", 1), -1)
+        XCTAssertEqual(errno, EPIPE)
+    }
+
     /// A request that arrives over several reads is found by its final
     /// newline, and the connection ends after the response.
     @MainActor
@@ -286,7 +355,7 @@ final class ControlServerTests: XCTestCase {
         let endpoint = try TestEndpoint()
         defer { endpoint.remove() }
         let server = try ControlServer(path: endpoint.socketPath) {
-            _, channel in channel.accepted(wait: false)
+            _, _, channel in channel.accepted(wait: false)
         }
         defer { server.stop() }
 
@@ -311,7 +380,7 @@ final class ControlServerTests: XCTestCase {
         let endpoint = try TestEndpoint()
         defer { endpoint.remove() }
         let server = try ControlServer(path: endpoint.socketPath) {
-            _, _ in XCTFail("Request with trailing data was accepted")
+            _, _, _ in XCTFail("Request with trailing data was accepted")
         }
         defer { server.stop() }
 
@@ -336,7 +405,7 @@ final class ControlServerTests: XCTestCase {
         let endpoint = try TestEndpoint()
         defer { endpoint.remove() }
         var server: ControlServer? = try ControlServer(
-            path: endpoint.socketPath) { request, channel in
+            path: endpoint.socketPath) { request, _, channel in
             channel.accepted(wait: request.wait)
         }
 
@@ -359,11 +428,11 @@ final class ControlServerTests: XCTestCase {
         let endpoint = try TestEndpoint()
         defer { endpoint.remove() }
         var server: ControlServer? = try ControlServer(
-            path: endpoint.socketPath) { _, _ in }
+            path: endpoint.socketPath) { _, _, _ in }
         XCTAssertNotNil(server)
         server = nil
 
-        let next = try ControlServer(path: endpoint.socketPath) { _, _ in }
+        let next = try ControlServer(path: endpoint.socketPath) { _, _, _ in }
         next.stop()
     }
 
@@ -373,12 +442,12 @@ final class ControlServerTests: XCTestCase {
         let endpoint = try TestEndpoint()
         defer { endpoint.remove() }
         let server = try ControlServer(path: endpoint.socketPath) {
-            _, channel in channel.accepted(wait: false)
+            _, _, channel in channel.accepted(wait: false)
         }
         defer { server.stop() }
 
         XCTAssertThrowsError(
-            try ControlServer(path: endpoint.socketPath) { _, _ in })
+            try ControlServer(path: endpoint.socketPath) { _, _, _ in })
 
         let responses = try await Self.exchangeAsync(
             Self.request(), path: endpoint.socketPath)
@@ -428,7 +497,7 @@ final class ControlServerTests: XCTestCase {
     /// Runs one request through the helper's own client, the way `nvmm`
     /// does: the acknowledgement, then the close for an accepted wait.
     private nonisolated static func exchange(
-        _ request: CLIRequest, path: String
+        _ request: CLIRequest, path: String, standardInput: Int32? = nil
     ) throws -> [CLIResponse] {
         let result = CLIEndpoint.connect(to: path)
         guard result.error == 0 else {
@@ -436,7 +505,7 @@ final class ControlServerTests: XCTestCase {
         }
         defer { close(result.fd) }
         let client = CLIClient(descriptor: result.fd)
-        try client.send(request)
+        try client.send(request, standardInput: standardInput)
 
         let first = try client.readResponse(waitForever: false)
         guard request.wait, first.status == .accepted else { return [first] }
@@ -444,13 +513,13 @@ final class ControlServerTests: XCTestCase {
     }
 
     private nonisolated static func exchangeAsync(
-        _ request: CLIRequest, path: String
+        _ request: CLIRequest, path: String, standardInput: Int32? = nil
     ) async throws -> [CLIResponse] {
         try await withCheckedThrowingContinuation { continuation in
             DispatchQueue.global().async {
                 do {
-                    continuation.resume(
-                        returning: try exchange(request, path: path))
+                    continuation.resume(returning: try exchange(
+                        request, path: path, standardInput: standardInput))
                 } catch {
                     continuation.resume(throwing: error)
                 }
