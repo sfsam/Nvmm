@@ -611,6 +611,35 @@ extension NeovimProcess {
                                  isModified: isModified != 0,
                                  bufnr: Int(bufnr), name: name)
     }
+
+    /// Where a file panel starts: the current window's working directory, as
+    /// `:pwd` shows it, and the current buffer's file when it is an ordinary
+    /// buffer, not help or a directory listing. Either is nil when it is not
+    /// a local path: a deleted directory reads as "", and a name such as
+    /// `fugitive://` is left as is. Both are nil when Neovim is blocked
+    /// awaiting input, since the request would wait behind the block.
+    ///
+    /// The directory is asked for rather than tracked from "chdir" events,
+    /// which can carry a path relative to the one before.
+    func panelLocation() async -> (directory: URL?, file: URL?) {
+        // A directory's full name ends in "/", and only 0.13 gives a directory
+        // buffer a 'buftype'.
+        let expr = "[getcwd(), &buftype == '' && expand('%:p') !~ '/$'"
+            + " ? expand('%:p') : '']"
+        guard await !isBlockedAwaitingInput(),
+              case .response(let response) = await queryBounded(
+                  "nvim_eval", [.string(expr)], timeout: .milliseconds(250)),
+              !response.isError,
+              let paths = response.result.arrayValue, paths.count == 2
+        else { return (nil, nil) }
+        func local(_ path: MPValue, isDirectory: Bool) -> URL? {
+            guard let path = path.stringValue, path.hasPrefix("/")
+            else { return nil }
+            return URL(fileURLWithPath: path, isDirectory: isDirectory)
+        }
+        return (local(paths[0], isDirectory: true),
+                local(paths[1], isDirectory: false))
+    }
 }
 
 // MARK: - Helper installation

@@ -164,6 +164,8 @@ nonisolated final class UIController {
         case "connect": applyHandoff(args, .connect)
         case "bell": onBell(.audible)
         case "visual_bell": onBell(.visual)
+        // A "chdir" path can be relative to the one before, so the File menu
+        // panels ask Neovim for its directory instead.
         case "chdir", "mouse_on", "mouse_off", "set_icon", "suspend",
              "update_menu":
             break

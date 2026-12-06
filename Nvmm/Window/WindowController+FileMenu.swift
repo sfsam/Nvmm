@@ -35,7 +35,8 @@ extension WindowController {
 
     // MARK: - Open
 
-    /// Opens files chosen in an open panel into this window.
+    /// Opens files chosen in an open panel into this window. The panel starts
+    /// in Neovim's current directory.
     ///
     /// A hit-enter prompt that runs requests stays up while the panel does,
     /// so cancelling leaves the message, and is dismissed only once files
@@ -46,7 +47,8 @@ extension WindowController {
         Task {
             guard await process.prepareForCommand(dismissingHitEnter: false)
             else { return NSSound.beep() }
-            let paths = Self.runOpenPanel()
+            let start = await process.panelLocation()
+            let paths = Self.runOpenPanel(in: start.directory)
             guard !paths.isEmpty else { return }
             guard await process.prepareForCommand(dismissingHitEnter: true)
             else { return NSSound.beep() }
@@ -56,9 +58,11 @@ extension WindowController {
 
     /// Runs the shared open panel and returns the chosen paths, empty if the
     /// panel was cancelled. Files and directories are both selectable, as
-    /// Neovim opens a directory as a file browser.
-    static func runOpenPanel() -> [String] {
+    /// Neovim opens a directory as a file browser. The panel starts in
+    /// `directory`, or in AppKit's default when it is nil.
+    static func runOpenPanel(in directory: URL? = nil) -> [String] {
         let panel = NSOpenPanel()
+        panel.directoryURL = directory
         panel.canChooseFiles = true
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = true
@@ -112,11 +116,17 @@ extension WindowController {
     }
 
     /// Runs the save panel as a sheet and writes the current buffer to the
-    /// chosen path. The mode is rechecked after the sheet, since the user had
-    /// the whole time it was up to leave the buffer somewhere unwritable.
+    /// chosen path. The panel starts at the buffer's file, named, as Save As
+    /// does in a document app, or otherwise in Neovim's current directory (see
+    /// `NeovimProcess.panelLocation`). The mode is rechecked after the sheet,
+    /// since the user had the whole time it was up to leave the buffer
+    /// somewhere unwritable.
     func showSavePanelAndWrite() async -> SaveResult {
         guard let window, let process else { return .failed }
         let panel = NSSavePanel()
+        let (directory, file) = await process.panelLocation()
+        panel.directoryURL = file?.deletingLastPathComponent() ?? directory
+        if let file { panel.nameFieldStringValue = file.lastPathComponent }
         let response = await panel.beginSheetModal(for: window)
         guard response == .OK, let path = panel.url?.path else { return .cancelled }
         guard await process.canSave() else {
