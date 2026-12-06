@@ -74,6 +74,7 @@ nonisolated final class UIController {
     private var hlTable: [CellAttributes] = [.defaultGroup]
     private var modeTable: [ModeState] = []
     private var hlGroupTypes: [UInt8] = []                 // hlid -> HLGroup bits
+    private var hlLinks: [UInt16: String] = [:]            // hlid -> url
     private var hlGroupMappings: [String: (id: Int, type: HLGroup)] = [:]
 
     // The grid being written to, and the most recent flushed snapshot.
@@ -336,9 +337,7 @@ nonisolated final class UIController {
             activeGridLine = nil
             return
         }
-        let pointerStyle: UInt8 =
-            line.highlightID >= 0 && line.highlightID < hlGroupTypes.count
-            ? hlGroupTypes[line.highlightID] : 0
+        let highlightID = UInt16(exactly: line.highlightID) ?? 0
 
         if text.isEmpty {
             guard line.index != line.rowBegin else {
@@ -348,13 +347,13 @@ nonisolated final class UIController {
             writing.cells[line.index - 1].addDoubleWidth()
             var right = Cell()
             right.setAttributes(writing.cells[line.index - 1].attributes)
-            right.pointerStyle = pointerStyle
+            right.highlightID = highlightID
             writing.cells[line.index] = right
             line.index += 1
             line.remaining -= 1
         } else if repeatCount > 0 {
             let updated = Cell(text: text, attrs: attributes,
-                               pointerStyle: pointerStyle)
+                               highlightID: highlightID)
             for offset in 0..<repeatCount {
                 writing.cells[line.index + offset] = updated
             }
@@ -395,6 +394,7 @@ nonisolated final class UIController {
 
         let index = hlNewEntry(hlid)
         var attrs = hlTable[index]
+        var url: String?
 
         for (key, value) in definition {
             guard let name = key.stringValue else { continue }
@@ -416,11 +416,13 @@ nonisolated final class UIController {
             case "dim": setFlag(&attrs.flags, .dim, value)
             case "reverse": setFlag(&attrs.flags, .reverse, value)
             case "nocombine": setFlag(&attrs.flags, .nocombine, value)
-            case "blend":
-                if let raw = value.integer?.unsigned { attrs.blend = UInt8(min(raw, 100)) }
+            case "url":
+                if let text = value.stringValue, !text.isEmpty,
+                   text.utf8.count <= limits.maximumLinkBytes { url = text }
             default: break
             }
         }
+        hlLinks[UInt16(index)] = url
 
         if attrs.flags.contains(.reverse) {
             swap(&attrs.background, &attrs.foreground)
@@ -678,6 +680,8 @@ nonisolated final class UIController {
         writing.linespace = linespace
         writing.viewport = viewport
         writing.startupComplete = startupReady
+        writing.highlightGroups = hlGroupTypes
+        writing.links = hlLinks
         globalGrid = writing
         return globalGrid
     }

@@ -761,6 +761,17 @@ actor NeovimProcess {
                     .map([(.string("scope"), .string("global"))])])
         case .osAppearance(let appearance):
             notify("nvim_exec_lua", Self.osAppearanceArguments(appearance))
+        case .openLink(let url, let refused):
+            // Neovim blocked awaiting input would hold the request and open
+            // the link whenever the block ends, long after the click. A
+            // mapping pause is ended first, so the keys typed before the
+            // click run before it, as for a paste.
+            if await staysBlockedAwaitingInput() {
+                await refused()
+            } else {
+                notify("nvim_exec_lua",
+                       [.string(Self.openLinkLua), .array([.string(url)])])
+            }
         case .scrollToLine(let line):
             // `zt` rather than `winrestview`: it redraws through Neovim's own
             // scrolling, so wrapped lines, folds, and `smoothscroll` are
@@ -1456,6 +1467,20 @@ extension NeovimProcess {
     ) -> [MPValue] {
         [.string(osAppearanceLua), .array([.int(MPInteger(appearance.rawValue))])]
     }
+
+    /// Opens a URL the way `gx` does, waiting briefly so a failed open is
+    /// reported in Neovim rather than lost.
+    private static let openLinkLua = """
+        local cmd, err = vim.ui.open(...)
+        local result = cmd and cmd:wait(1000)
+        if result and result.code ~= 0 then
+          local detail = vim.trim(result.stderr or '')
+          if result.code == 124 then detail = 'timeout'
+          elseif detail == '' then detail = 'exit ' .. result.code end
+          err = 'vim.ui.open: ' .. detail
+        end
+        if err then vim.notify(err, vim.log.levels.ERROR) end
+        """
 
     private static let osAppearanceLua = """
         local appearance = ...

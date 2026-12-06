@@ -4,11 +4,11 @@
 //
 //  Highlight attributes and semantic highlight groups.
 //
-//  `CellAttributes` is the resolved appearance of a highlight id: three colors,
-//  a bitset of style flags, and an optional blend percentage. Neovim predefines
-//  highlights in a table keyed by id (see `hl_attr_define`); index 0 is the
-//  default group. `HLGroup` classifies a handful of semantic groups (status
-//  line, separator, tab line) that the renderer treats specially.
+//  `CellAttributes` is the resolved appearance of a highlight id: three colors
+//  and a bitset of style flags. Neovim predefines highlights in a table keyed
+//  by id (see `hl_attr_define`); index 0 is the default group. `HLGroup`
+//  classifies a handful of semantic groups (status line, separator, tab line)
+//  that the renderer treats specially.
 //
 
 import Foundation
@@ -47,15 +47,14 @@ nonisolated struct CellFlags: OptionSet, Sendable, Hashable {
 }
 
 /// The resolved appearance of a highlight id.
+///
+/// Neovim's `blend` key is not kept. Without `ext_multigrid`, Neovim blends
+/// floating windows itself before sending them.
 nonisolated struct CellAttributes: Sendable, Equatable {
-    /// The value of `blend` when Neovim provided no blend percentage.
-    static let noBlend: UInt8 = .max
-
     var background = RGBColor()
     var foreground = RGBColor()
     var special = RGBColor()
     var flags: CellFlags = []
-    var blend: UInt8 = CellAttributes.noBlend
 
     init() {}
 

@@ -1403,6 +1403,48 @@ final class NeovimProcessTests: XCTestCase {
         }
     }
 
+    /// A link opens through `vim.ui.open`, and a failed open is reported.
+    /// While Neovim is blocked awaiting input, here on a count, the link is
+    /// refused rather than left to open when the block ends.
+    func testOpenLinkUsesVimUIOpenAndReportsFailure() async throws {
+        try await withNvim { process in
+            try await attachLinegridUI(process)
+            _ = try await process.request("nvim_exec_lua", [.string("""
+                vim.ui.open = function(url)
+                  vim.g.opened = url
+                  return { wait = function()
+                    return { code = 1, stderr = 'no app\\n' }
+                  end }
+                end
+                vim.notify = function(msg) vim.g.notified = msg end
+                """), .array([])])
+            await process.perform(.openLink("https://neovim.io", refused: {
+                XCTFail("link was refused")
+            }))
+            let response = try await process.request(
+                "nvim_eval", [.string("[g:opened, g:notified]")])
+            XCTAssertEqual(response.result, .array([
+                .string("https://neovim.io"), .string("vim.ui.open: no app"),
+            ]))
+
+            _ = try await process.request("nvim_input", [.string("2")])
+            // Typed keys are consumed after the request that sent them.
+            let blocked = await waitFor(process, timeout: .seconds(3)) {
+                await $0.isBlockedAwaitingInput()
+            }
+            XCTAssertTrue(blocked)
+            let refused = expectation(description: "the link was refused")
+            await process.perform(.openLink("https://example.com", refused: {
+                refused.fulfill()
+            }))
+            await fulfillment(of: [refused], timeout: 2)
+            _ = try await process.request("nvim_input", [.string("<Esc>")])
+            let opened = try await process.request(
+                "nvim_eval", [.string("g:opened")])
+            XCTAssertEqual(opened.result, .string("https://neovim.io"))
+        }
+    }
+
     /// A paste breaks lines at CRLF as at LF, leaving no CR at their ends,
     /// while a lone CR stays in its line.
     func testPasteTreatsCRLFAsOneLineBreak() async throws {

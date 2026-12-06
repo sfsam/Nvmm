@@ -239,6 +239,11 @@ nonisolated struct Grid: Sendable {
     /// applied. The window holds its first paint until a snapshot with this
     /// set, so it never shows an interim font.
     var startupComplete = false
+    /// Each highlight id's `HLGroup` bits, indexed by id, and the URL Neovim
+    /// attached to an id. Carried on the snapshot so the view can resolve a
+    /// cell's highlight id.
+    var highlightGroups: [UInt8] = []
+    var links: [UInt16: String] = [:]
 
     init() {
         // Start in normal mode so the first `mode_info_set` can match by short
@@ -282,7 +287,14 @@ nonisolated struct Grid: Sendable {
 
     /// The semantic highlight group of the cell at the given position.
     func pointerStyle(_ row: Int, _ column: Int) -> HLGroup {
-        HLGroup(rawValue: cell(row, column).pointerStyle)
+        let id = Int(cell(row, column).highlightID)
+        return HLGroup(rawValue: id < highlightGroups.count
+                       ? highlightGroups[id] : 0)
+    }
+
+    /// The URL of the link at the given position, if the cell is part of one.
+    func link(_ row: Int, _ column: Int) -> String? {
+        links[cell(row, column).highlightID]
     }
 
     /// True if the cell holds a common vertical-separator glyph.

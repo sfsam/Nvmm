@@ -426,7 +426,7 @@ final class UIControllerTests: XCTestCase {
             ("special", 0x77_8899), ("underline", true), ("undercurl", true),
             ("underdouble", true), ("underdotted", true), ("underdashed", true),
             ("strikethrough", true), ("overline", true), ("dim", true),
-            ("blend", 35), ("nocombine", true))
+            ("nocombine", true))
         _ = controller.redraw([
             ["grid_resize", [1, 1, 1]],
             ["hl_attr_define", [5, attrs]],
@@ -447,8 +447,35 @@ final class UIControllerTests: XCTestCase {
         XCTAssertTrue(cell.hasStrikethrough)
         XCTAssertTrue(cell.hasOverline)
         XCTAssertTrue(cell.isDim)
-        XCTAssertEqual(cell.blend, 35)
         XCTAssertTrue(cell.hasNocombine)
+    }
+
+    /// A highlight's URL makes its cells a link, including the right half of
+    /// a wide character. Redefining the id without one, with an empty one, or
+    /// with one past the limit leaves no link.
+    func testHighlightURLMakesCellsALink() {
+        var limits = RPCResourceLimits.production
+        limits.maximumLinkBytes = 20
+        let controller = UIController(limits: limits)
+        let url = "https://neovim.io"
+        _ = controller.redraw([
+            ["grid_resize", [1, 3, 1]],
+            ["hl_attr_define", [5, map(("url", .string(url))), map(), []]],
+            ["grid_line", [1, 0, 0, [["a", 5], ["界"], [""]]]],
+            ["flush", []],
+        ])
+        var grid = controller.globalGrid
+        XCTAssertEqual((0..<3).map { grid.link(0, $0) }, [url, url, url])
+
+        for definition in [map(), map(("url", "")),
+                           map(("url", .string(url + "/news")))] {
+            _ = controller.redraw([
+                ["hl_attr_define", [5, definition, map(), []]],
+                ["flush", []],
+            ])
+            grid = controller.globalGrid
+            XCTAssertNil(grid.link(0, 0))
+        }
     }
 
     func testHighlightGroupMappingsDowngradeWhenGroupsMove() {

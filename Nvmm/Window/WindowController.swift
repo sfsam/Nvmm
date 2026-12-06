@@ -581,6 +581,9 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             self?.enqueue(.mouse(button: button, action: action,
                                  modifiers: modifiers, row: row, col: col))
         }
+        gridView.openLink = { [weak self] url in
+            self?.enqueue(.openLink(url, refused: { NSSound.beep() }))
+        }
         gridView.sendPaste = { [weak self] text in
             self?.enqueue(.paste(text, refused: { NSSound.beep() }))
         }

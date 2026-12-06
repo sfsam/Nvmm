@@ -29,6 +29,8 @@ nonisolated struct RPCResourceLimits: Sendable {
     var maximumRetainedBells = 16
     var maximumProgressEntries = 1_024
     var maximumHighlightGroupMappings = 64
+    // Longer link URLs are dropped, leaving the text unclickable.
+    var maximumLinkBytes = 8_192
     var maximumGuifontBytes = 4_096
     var maximumLineSpacePixels = 20
 

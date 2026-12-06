@@ -192,6 +192,9 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     var sendMouse: ((_ button: String, _ action: String, _ modifiers: String,
                      _ row: Int, _ col: Int) -> Void)?
 
+    /// Opens a link's URL, for a Command-click on its text.
+    var openLink: ((String) -> Void)?
+
     /// Sends committed text too large or multiline for `nvim_input` as a paste.
     var sendPaste: ((String) -> Void)?
 
@@ -1827,12 +1830,27 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         return result
     }
 
+    /// True when Command is the only modifier held, which marks a link
+    /// click. Caps Lock and Fn are ignored.
+    private static func isCommandOnly(_ flags: NSEvent.ModifierFlags) -> Bool {
+        flags.intersection([.shift, .control, .option, .command]) == .command
+    }
+
     private func mousePress(_ event: NSEvent, button: Int) {
         // A button Neovim has no name for is dropped.
         guard mouseState.indices.contains(button) else { return }
         let location = cellLocation(event.locationInWindow)
         guard let grid, pointInGrid(location, grid.size) else {
             mouseState[button] = MousePress(origin: nil)
+            return
+        }
+        // A Command-click on a link opens it and is not sent to Neovim, so
+        // its drag and release are dropped too. Only the first click of a
+        // double-click opens it.
+        if button == 0, Self.isCommandOnly(event.modifierFlags),
+           let url = grid.link(location.row, location.column) {
+            mouseState[button] = MousePress(origin: nil)
+            if event.clickCount == 1 { openLink?(url) }
             return
         }
         mouseState[button] = MousePress(origin: location)
@@ -1982,7 +2000,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     }
 
     override func mouseMoved(with event: NSEvent) {
-        updateMouseCursor(event.locationInWindow)
+        updateMouseCursor(event.locationInWindow, event.modifierFlags)
         guard let grid else {
             mouseMoveTracker.reset()
             return
@@ -2001,10 +2019,22 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         NSCursor.arrow.set()
     }
 
-    /// Sets a context-sensitive mouse cursor: a resize cursor over a window
-    /// separator or status line, an arrow over the tab line, and an I-beam
-    /// where the editor accepts text input.
-    private func updateMouseCursor(_ windowPoint: NSPoint) {
+    /// Pressing or releasing Command shows or hides the link cursor without
+    /// waiting for the mouse to move.
+    override func flagsChanged(with event: NSEvent) {
+        if let point = window?.mouseLocationOutsideOfEventStream,
+           bounds.contains(convert(point, from: nil)) {
+            updateMouseCursor(point, event.modifierFlags)
+        }
+        super.flagsChanged(with: event)
+    }
+
+    /// Sets a context-sensitive mouse cursor: a pointing hand over a link
+    /// while only Command is held, a resize cursor over a window separator or
+    /// status line, an arrow over the tab line, and an I-beam where the
+    /// editor accepts text input.
+    private func updateMouseCursor(_ windowPoint: NSPoint,
+                                   _ flags: NSEvent.ModifierFlags) {
         guard let grid else { return }
         guard Settings.contextSensitiveCursor else {
             NSCursor.arrow.set()
@@ -2024,7 +2054,10 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         let isSeparator = grid.isVerticalSeparatorChar(cell.row, cell.column) &&
             group.contains(.separator)
 
-        if isTabline {
+        if Self.isCommandOnly(flags),
+           grid.link(cell.row, cell.column) != nil {
+            NSCursor.pointingHand.set()
+        } else if isTabline {
             NSCursor.arrow.set()
         } else if isResizable && isSeparator {
             NSCursor.resizeLeftRight.set()
@@ -2333,7 +2366,6 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         attributes.background = underCursor.background
         attributes.special = underCursor.foreground
         attributes.flags = [.underline]
-        attributes.blend = CellAttributes.noBlend
 
         compositionRender.cells.removeAll(keepingCapacity: true)
         compositionRender.row = layout.row

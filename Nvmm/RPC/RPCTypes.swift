@@ -45,6 +45,9 @@ nonisolated enum NvimCommand: Sendable {
     case setGlobalOption(name: String, value: String)
     /// Publishes the editor view's effective AppKit appearance to Neovim.
     case osAppearance(OSAppearance)
+    /// Opens a link's URL with `vim.ui.open`, as `gx` does. The main-actor
+    /// callback reports a link left unopened because Neovim is blocked.
+    case openLink(String, refused: @MainActor @Sendable () -> Void)
     /// Put the given one-based line at the top of the window, for the
     /// scrollbar. Carries a line rather than a screen offset because that is
     /// what the scrollbar knows: Neovim reports its viewport in buffer lines.
