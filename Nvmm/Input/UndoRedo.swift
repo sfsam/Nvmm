@@ -8,6 +8,7 @@
 import Foundation
 
 private nonisolated let controlC = "\u{03}"
+private nonisolated let controlBackslashControlN = "\u{1c}\u{0e}"
 private nonisolated let controlO = "\u{0f}"
 private nonisolated let controlR = "\u{12}"
 
@@ -50,21 +51,31 @@ nonisolated func redoKeys(for mode: NvimMode) -> String? {
 
 private nonisolated func historyKeys(normalKey: String, mode: NvimMode
 ) -> String? {
+    normalCommandPrefix(for: mode).map { $0 + normalKey }
+}
+
+/// The raw keys that let one Normal-mode command run from `mode`, or nil when
+/// it cannot take one. Insert and Replace modes run it with CTRL-O and stay;
+/// interruptible modes, Visual and Select among them, are left with CTRL-C.
+/// One entered with CTRL-O from Insert mode returns there on CTRL-C, so
+/// CTRL-\ CTRL-N follows, which goes on to Normal mode or, already there,
+/// does nothing.
+nonisolated func normalCommandPrefix(for mode: NvimMode) -> String? {
     switch mode {
     case .normal, .normalCtrlIInsert, .normalCtrlIReplace,
          .normalCtrlIVirtualReplace, .normalTerminal:
-        normalKey
+        ""
 
     case .insert, .insertCompletion, .insertCompletionCtrlX,
          .replace, .replaceCompletion, .replaceCompletionCtrlX,
          .replaceVirtual:
-        controlO + normalKey
+        controlO
 
     case .commandLine, .operatorPending, .operatorPendingForcedChar,
          .operatorPendingForcedLine, .operatorPendingForcedBlock,
          .visualChar, .visualLine, .visualBlock,
          .selectChar, .selectLine, .selectBlock:
-        controlC + normalKey
+        controlC + controlBackslashControlN
 
     default:
         nil

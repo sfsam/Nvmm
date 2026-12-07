@@ -11,8 +11,9 @@ import XCTest
 final class EditMenuTests: XCTestCase {
 
     /// Normal modes undo directly, Insert and Replace modes run one Normal
-    /// command with CTRL-O, interruptible modes cancel with CTRL-C first, and
-    /// modes that cannot take a command get no input at all.
+    /// command with CTRL-O, interruptible modes cancel with CTRL-C and then
+    /// CTRL-\ CTRL-N, in case CTRL-C returned to Insert mode, and modes that
+    /// cannot take a command get no input at all.
     func testUndoAndRedoKeysFollowTheMode() {
         let groups: [([NvimMode], String?, String?)] = [
             ([.normal, .normalCtrlIInsert, .normalCtrlIReplace,
@@ -27,7 +28,7 @@ final class EditMenuTests: XCTestCase {
               .operatorPendingForcedLine, .operatorPendingForcedBlock,
               .visualChar, .visualLine, .visualBlock,
               .selectChar, .selectLine, .selectBlock],
-             "\u{03}u", "\u{03}\u{12}"),
+             "\u{03}\u{1c}\u{0e}u", "\u{03}\u{1c}\u{0e}\u{12}"),
             ([.cancelled, .timedOut, .unknown,
               .exModeVim, .exMode,
               .promptEnter, .promptMore, .promptConfirm,
