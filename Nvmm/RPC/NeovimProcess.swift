@@ -823,6 +823,14 @@ actor NeovimProcess {
             // accounted for, and it takes the cursor along, which is what
             // dragging a scrollbar is expected to do.
             notify("nvim_command", [.string("normal! \(line)Gzt")])
+        case .findNext(let pattern, let forward, let refused):
+            if await !findNext(pattern: pattern, forward: forward) {
+                await refused()
+            }
+        case .shareSearch(let share):
+            await shareSearch(share)
+        case .useSelectionForFind(let share):
+            await useSelectionForFind(share)
         case .quit(let force):
             // `qall`/`qall!` end every window. The app checks for unsaved
             // buffers and confirms with the user before a non-forced quit, so
@@ -1415,6 +1423,8 @@ extension NeovimProcess {
              Self.progressAutocmdLua),
             (String(localized: "File-menu setup"),
              Self.fileHelpersLua),
+            (String(localized: "Find setup"),
+             Self.findHelpersLua),
         ]
         for (operation, lua) in setupScripts {
             let drawTick = ui?.globalGrid.drawTick ?? 0

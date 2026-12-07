@@ -171,6 +171,28 @@
                                 </connections>
                             </menuItem>
                             <menuItem isSeparatorItem="YES" id="uyl-h8-XO2"/>
+                            <menuItem title="Find" id="Fnd-01-Mnu">
+                                <modifierMask key="keyEquivalentModifierMask"/>
+                                <menu key="submenu" title="Find" id="Fnd-02-Mnu">
+                                    <items>
+                                        <menuItem title="Find Next" tag="2" keyEquivalent="g" id="Fnd-03-Nxt">
+                                            <connections>
+                                                <action selector="performTextFinderAction:" target="-1" id="Fnd-04-Nxt"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Find Previous" tag="3" keyEquivalent="G" id="Fnd-05-Prv">
+                                            <connections>
+                                                <action selector="performTextFinderAction:" target="-1" id="Fnd-06-Prv"/>
+                                            </connections>
+                                        </menuItem>
+                                        <menuItem title="Use Selection for Find" tag="7" keyEquivalent="e" id="Fnd-07-Sel">
+                                            <connections>
+                                                <action selector="performTextFinderAction:" target="-1" id="Fnd-08-Sel"/>
+                                            </connections>
+                                        </menuItem>
+                                    </items>
+                                </menu>
+                            </menuItem>
                             <menuItem title="Font" id="Gi5-1S-RQB">
                                 <modifierMask key="keyEquivalentModifierMask"/>
                                 <menu key="submenu" title="Font" id="aXa-aM-Jaq">

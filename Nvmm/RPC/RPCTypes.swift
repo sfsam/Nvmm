@@ -52,6 +52,17 @@ nonisolated enum NvimCommand: Sendable {
     /// scrollbar. Carries a line rather than a screen offset because that is
     /// what the scrollbar knows: Neovim reports its viewport in buffer lines.
     case scrollToLine(Int)
+    /// Find Next or Find Previous, first taking `pattern` from the find
+    /// pasteboard unless it is empty. The main-actor callback reports a
+    /// search refused because Neovim is blocked or its mode takes no search.
+    case findNext(pattern: String, forward: Bool,
+                  refused: @MainActor @Sendable () -> Void)
+    /// Hands a search pattern new since the last exchange with the find
+    /// pasteboard to the main-actor callback, to write there.
+    case shareSearch(@MainActor @Sendable (String) -> Void)
+    /// Makes the selection the search pattern and hands the pattern, or nil
+    /// for no selected text, to the main-actor callback.
+    case useSelectionForFind(@MainActor @Sendable (String?) -> Void)
     /// Quit all buffers (`qall`), forcing (`qall!`) when `force` is set.
     /// A non-forced quit with unsaved buffers is refused by Neovim, so the
     /// process stays alive and the window is left open.

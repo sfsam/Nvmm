@@ -183,6 +183,19 @@ extension XCTestCase {
         await process.activateGUIStartup()
     }
 
+    /// Polls `condition` until it holds, or false once `timeout` passes.
+    func waitFor(
+        _ process: NeovimProcess, timeout: Duration = .seconds(2),
+        _ condition: (NeovimProcess) async -> Bool
+    ) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: timeout)
+        while ContinuousClock.now < deadline {
+            if await condition(process) { return true }
+            try? await Task.sleep(for: .milliseconds(25))
+        }
+        return false
+    }
+
     /// Polls a Vimscript condition until it holds. Typed keys are consumed by
     /// Neovim's main loop rather than answered like a request, so the state
     /// they produce arrives after the call that sent them.
@@ -190,17 +203,11 @@ extension XCTestCase {
         _ process: NeovimProcess, _ expr: String,
         timeout: Duration = .seconds(3)
     ) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        while ContinuousClock.now < deadline {
-            let reply = try? await process.request(
-                "nvim_eval", [.string(expr)])
-            if let reply, !reply.isError,
-               reply.result.integer?.signed == 1 {
-                return true
-            }
-            try? await Task.sleep(for: .milliseconds(25))
+        await waitFor(process, timeout: timeout) {
+            let reply = try? await $0.request("nvim_eval", [.string(expr)])
+            return reply?.isError == false
+                && reply?.result.integer?.signed == 1
         }
-        return false
     }
 }
 

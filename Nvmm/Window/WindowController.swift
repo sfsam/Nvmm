@@ -211,6 +211,10 @@ final class WindowController: NSWindowController, NSWindowDelegate,
 
     private var appliedFontThickness = Settings.fontThickness
 
+    /// The find pasteboard's change count when this window last read or wrote
+    /// it, so Find Next takes from it only a pattern that is new since.
+    private var findPasteboardChangeCount = -1
+
     /// The document URL for the current buffer, resolved once per state
     /// change so the proxy-icon setting can be reapplied without hitting
     /// the filesystem again.
@@ -595,6 +599,27 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         }
         gridView.sendFeedkeys = { [weak self] keys in
             self?.enqueue(.feedkeys(keys))
+        }
+        gridView.findNext = { [weak self] forward in
+            guard let self else { return }
+            let seen = findPasteboardChangeCount
+            let pattern = FindPasteboard.pattern(
+                changedSince: &findPasteboardChangeCount) ?? ""
+            let read = findPasteboardChangeCount
+            enqueue(.findNext(pattern: pattern, forward: forward) {
+                [weak self] in
+                NSSound.beep()
+                // A refused search took nothing, so a later one may take the
+                // pattern, unless this window has read or written since.
+                guard let self, findPasteboardChangeCount == read else { return }
+                findPasteboardChangeCount = seen
+            })
+        }
+        gridView.useSelectionForFind = { [weak self] in
+            self?.enqueue(.useSelectionForFind { pattern in
+                guard let pattern else { return NSSound.beep() }
+                self?.findPasteboardChangeCount = FindPasteboard.write(pattern)
+            })
         }
         gridView.sendUndoRedo = { [weak self] action, reply in
             guard let self else {
@@ -2009,6 +2034,14 @@ final class WindowController: NSWindowController, NSWindowDelegate,
 
     func windowDidResignKey(_ notification: Notification) {
         enqueue(.focus(false))
+        // A search another app makes before Neovim answers is newer, so it
+        // is kept, and this one counts as exchanged all the same.
+        let changeCount = NSPasteboard(name: .find).changeCount
+        enqueue(.shareSearch { [weak self] pattern in
+            guard NSPasteboard(name: .find).changeCount == changeCount
+            else { return }
+            self?.findPasteboardChangeCount = FindPasteboard.write(pattern)
+        })
         gridView.setInactive()
     }
 

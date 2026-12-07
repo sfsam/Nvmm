@@ -2,7 +2,8 @@
 //  Nvmm
 //  UndoRedo.swift
 //
-//  Mode-aware Neovim key sequences for the Edit menu's Undo and Redo actions.
+//  Mode-aware Neovim key sequences for the Edit menu's Undo, Redo, Find Next,
+//  and Find Previous actions.
 //
 
 import Foundation

@@ -202,6 +202,12 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     /// Edit menu actions.
     var sendFeedkeys: ((String) -> Void)?
 
+    /// Runs Find Next (true) or Find Previous (false).
+    var findNext: ((Bool) -> Void)?
+
+    /// Makes the Visual or Select selection the search pattern.
+    var useSelectionForFind: (() -> Void)?
+
     /// Runs a mode-aware Undo or Redo in the ordered command stream.
     var sendUndoRedo: ((
         UndoRedoAction,
@@ -1542,6 +1548,21 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         }
     }
 
+    // Like Undo, the Find actions check Neovim's mode when they run, after
+    // any keys typed before them, rather than this snapshot's, so they stay
+    // enabled.
+    override func performTextFinderAction(_ sender: Any?) {
+        let tag = (sender as? NSValidatedUserInterfaceItem)?.tag ?? 0
+        switch NSTextFinder.Action(rawValue: tag) {
+        case .nextMatch?, .previousMatch?:
+            findNext?(tag == NSTextFinder.Action.nextMatch.rawValue)
+        case .setSearchString?:
+            useSelectionForFind?()
+        default:
+            NSSound.beep()
+        }
+    }
+
     func validateUserInterfaceItem(_ item: NSValidatedUserInterfaceItem) -> Bool {
         switch item.action {
         case #selector(copy(_:)), #selector(cut(_:)):
@@ -1549,6 +1570,11 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             return currentMode == .visual || currentMode == .select
         case #selector(paste(_:)):
             return Clipboard.contentForPaste() != .none
+        case #selector(performTextFinderAction(_:)):
+            switch NSTextFinder.Action(rawValue: item.tag) {
+            case .nextMatch?, .previousMatch?, .setSearchString?: return true
+            default: return false
+            }
         default:
             return true
         }

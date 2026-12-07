@@ -2114,18 +2114,6 @@ final class NeovimProcessTests: XCTestCase {
         await waitFor(process) { await !$0.isBlockedAwaitingInput() }
     }
 
-    private func waitFor(
-        _ process: NeovimProcess, timeout: Duration = .seconds(2),
-        _ condition: (NeovimProcess) async -> Bool
-    ) async -> Bool {
-        let deadline = ContinuousClock.now.advanced(by: timeout)
-        while ContinuousClock.now < deadline {
-            if await condition(process) { return true }
-            try? await Task.sleep(for: .milliseconds(25))
-        }
-        return false
-    }
-
     /// While Neovim is blocked waiting for input it answers `nvim_get_mode`
     /// with `blocking` set and nothing else: requests time out, and a quit
     /// command issued then queues behind the block instead of running.
