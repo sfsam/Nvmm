@@ -99,12 +99,19 @@ private nonisolated func pasteKeys(for mode: NvimMode) -> String? {
     }
 }
 
+/// Select All takes two Normal commands. Insert and Replace modes run each
+/// with CTRL-O, and a Normal command begun with CTRL-O has room for only
+/// the first. A Normal command from Terminal mode leaves for Normal mode
+/// with CTRL-\ CTRL-N, which does nothing in a terminal's Normal mode.
 private nonisolated func selectAllKeys(for mode: NvimMode) -> String? {
     switch mode {
     case .insert, .insertCompletion, .insertCompletionCtrlX,
          .replace, .replaceCompletion, .replaceCompletionCtrlX,
          .replaceVirtual:
         controlO + "gg" + controlO + "VG"
+    case .normalCtrlIInsert, .normalCtrlIReplace, .normalCtrlIVirtualReplace:
+        "gg" + controlO + "VG"
+    case .normalTerminal: controlBackslashControlN + "ggVG"
     case .selectChar, .selectLine, .selectBlock:
         normalCommandPrefix(for: mode).map { $0 + "gggH" + controlO + "G" }
     default: normalCommandPrefix(for: mode).map { $0 + "ggVG" }

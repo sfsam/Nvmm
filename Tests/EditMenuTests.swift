@@ -56,6 +56,8 @@ final class EditMenuTests: XCTestCase {
             (.selectBlock, nil, "\u{0f}\"+x", "\u{0f}\"+P",
              leave + "gggH\u{0f}G"),
             (.normal, nil, nil, "\"+gP", "ggVG"),
+            (.normalCtrlIInsert, nil, nil, "\"+gP", "gg\u{0f}VG"),
+            (.normalTerminal, nil, nil, "\"+gP", "\u{1c}\u{0e}ggVG"),
             (.insert, nil, nil, "\u{12}\u{0f}+", "\u{0f}gg\u{0f}VG"),
             (.commandLine, nil, nil, "\u{12}+", leave + "ggVG"),
             (.terminal, nil, nil, "\u{1c}\u{0f}\"+gP", nil),
