@@ -149,7 +149,7 @@ final class LookupTests: XCTestCase {
     }
 
     /// Screen positions are one-based, and a selection made backwards is
-    /// reported in screen order.
+    /// reported in screen order. A Select-mode selection is read the same.
     func testParsesVisualSelection() {
         let reply = selectionReply(mode: "v",
                                    start: screenpos(row: 3, col: 5),
@@ -161,7 +161,7 @@ final class LookupTests: XCTestCase {
         XCTAssertEqual(selection?.text, "alpha\nbeta")
 
         let backwards = parseVisualSelection(
-            selectionReply(mode: "V",
+            selectionReply(mode: "S",
                            start: screenpos(row: 6, col: 3),
                            cursor: screenpos(row: 2, col: 8),
                            lines: ["one"]))

@@ -38,7 +38,7 @@ final class UIControllerTests: XCTestCase {
             ("vreplace", .virtualReplace), ("cmdline_normal", .commandLine),
             ("cmdline_insert", .commandLine), ("cmdline_replace", .commandLine),
             ("terminal", .terminal), ("visual", .visual),
-            ("visual_select", .select), ("select", .select), ("prompt", .prompt),
+            ("visual_select", .visual), ("prompt", .prompt),
         ]
         for (value, expected) in names {
             XCTAssertEqual(classifyUIModeName(value), expected)
@@ -50,7 +50,7 @@ final class UIControllerTests: XCTestCase {
             ("R", .replace), ("Rc", .replace), ("Rx", .replace),
             ("Rv", .virtualReplace), ("Rvc", .virtualReplace), ("Rvx", .virtualReplace),
             ("c", .commandLine), ("cv", .commandLine), ("ce", .commandLine),
-            ("t", .terminal), ("v", .visual), ("s", .select), ("r", .prompt),
+            ("t", .terminal), ("v", .visual), ("r", .prompt),
         ]
         for (value, expected) in shortnames {
             XCTAssertEqual(classifyUIModeShortname(value), expected)
@@ -65,7 +65,7 @@ final class UIControllerTests: XCTestCase {
         XCTAssertTrue(acceptsTextInput(.terminal))
         XCTAssertFalse(acceptsTextInput(.normal))
         XCTAssertTrue(isVisualSelection(.visual))
-        XCTAssertFalse(isVisualSelection(.select))
+        XCTAssertFalse(isVisualSelection(.normal))
         XCTAssertTrue(displacesForComposition(.insert))
         XCTAssertFalse(displacesForComposition(.replace))
         XCTAssertEqual(textEntryMode(for: .virtualReplace), .replace)
@@ -128,19 +128,26 @@ final class UIControllerTests: XCTestCase {
         XCTAssertFalse(grid.displacesForComposition)
     }
 
+    /// "visual_select" is the cursor shape of a selection with 'selection'
+    /// set to "exclusive", in Visual or Select mode alike.
     func testVisualModeFlagUsesDescriptiveUiModeName() {
         let controller = UIController()
-        let modeInfo: MPValue = ["mode_info_set",
-            [true, [map(("name", "visual")), map(("name", "visual_select"))]]]
+        let modeInfo: MPValue = ["mode_info_set", [true, [
+            map(("name", "normal")), map(("name", "visual")),
+            map(("name", "visual_select")),
+        ]]]
         let flush: MPValue = ["flush", []]
 
         _ = controller.redraw([
             ["grid_resize", [1, 1, 1]], modeInfo,
-            ["mode_change", ["visual", 0]], flush,
+            ["mode_change", ["visual", 1]], flush,
         ])
         XCTAssertTrue(controller.globalGrid.isVisualMode)
 
-        _ = controller.redraw([["mode_change", ["visual_select", 1]], flush])
+        _ = controller.redraw([["mode_change", ["visual_select", 2]], flush])
+        XCTAssertTrue(controller.globalGrid.isVisualMode)
+
+        _ = controller.redraw([["mode_change", ["normal", 0]], flush])
         XCTAssertFalse(controller.globalGrid.isVisualMode)
     }
 

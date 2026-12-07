@@ -2,7 +2,7 @@
 //  NvmmTests
 //  EditMenuTests.swift
 //
-//  Coverage for the mode-aware Undo and Redo key sequences.
+//  Coverage for the mode-aware Edit menu key sequences.
 //
 
 import XCTest
@@ -37,10 +37,43 @@ final class EditMenuTests: XCTestCase {
         ]
         for (modes, undo, redo) in groups {
             for mode in modes {
-                XCTAssertEqual(undoKeys(for: mode), undo, "\(mode)")
-                XCTAssertEqual(redoKeys(for: mode), redo, "\(mode)")
+                XCTAssertEqual(UndoRedoAction.undo.keys(for: mode), undo,
+                               "\(mode)")
+                XCTAssertEqual(UndoRedoAction.redo.keys(for: mode), redo,
+                               "\(mode)")
             }
         }
+    }
+
+    /// Visual and Select mode take different keys, and Copy in Select mode
+    /// takes Lua instead. Copy and Cut need a selection; modes that cannot
+    /// take a command get no input at all.
+    func testClipboardKeysFollowTheMode() {
+        let leave = "\u{03}\u{1c}\u{0e}"
+        // Mode: Copy, Cut, Paste, Select All.
+        let cases: [(NvimMode, String?, String?, String?, String?)] = [
+            (.visualChar, "\"+y", "\"+x", "\"+P", leave + "ggVG"),
+            (.selectBlock, nil, "\u{0f}\"+x", "\u{0f}\"+P",
+             leave + "gggH\u{0f}G"),
+            (.normal, nil, nil, "\"+gP", "ggVG"),
+            (.insert, nil, nil, "\u{12}\u{0f}+", "\u{0f}gg\u{0f}VG"),
+            (.commandLine, nil, nil, "\u{12}+", leave + "ggVG"),
+            (.operatorPending, nil, nil, leave + "\"+gP", leave + "ggVG"),
+            (.promptEnter, nil, nil, nil, nil),
+            (.timedOut, nil, nil, nil, nil),
+        ]
+        for (mode, copy, cut, paste, selectAll) in cases {
+            XCTAssertEqual(ClipboardAction.copy.keys(for: mode), copy,
+                           "\(mode)")
+            XCTAssertEqual(ClipboardAction.cut.keys(for: mode), cut, "\(mode)")
+            XCTAssertEqual(ClipboardAction.paste.keys(for: mode), paste,
+                           "\(mode)")
+            XCTAssertEqual(ClipboardAction.selectAll.keys(for: mode),
+                           selectAll, "\(mode)")
+        }
+        XCTAssertNotNil(ClipboardAction.copy.lua(for: .selectBlock))
+        XCTAssertNil(ClipboardAction.copy.lua(for: .visualChar))
+        XCTAssertNil(ClipboardAction.cut.lua(for: .selectBlock))
     }
 
     /// A moved sequence position is a change; an unmoved one is the end of

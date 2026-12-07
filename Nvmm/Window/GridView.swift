@@ -198,9 +198,8 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     /// Sends committed text too large or multiline for `nvim_input` as a paste.
     var sendPaste: ((String) -> Void)?
 
-    /// Feeds a raw key sequence to Neovim (`nvim_feedkeys`) for mode-aware
-    /// Edit menu actions.
-    var sendFeedkeys: ((String) -> Void)?
+    /// Runs a mode-aware Copy, Cut, Paste, or Select All.
+    var sendClipboard: ((ClipboardAction) -> Void)?
 
     /// Runs Find Next (true) or Find Previous (false).
     var findNext: ((Bool) -> Void)?
@@ -1468,31 +1467,13 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
 
     // MARK: - Edit menu actions
 
-    // Neovim's current mode, from the latest grid snapshot. The mode drives the
-    // clipboard actions and their menu-item enablement; it is already carried on
-    // every flush for the cursor shape, so no separate query is needed.
-    private var currentMode: UIMode { grid?.modeState.semantic ?? .normal }
+    // Like Undo, the clipboard actions pick their keys from Neovim's mode
+    // when they run. This snapshot's mode only enables Copy and Cut: it
+    // cannot tell Visual from Select mode, but both have a selection.
 
-    // These route through the `+` register (via the clipboard provider) so the
-    // Vim register type survives a copy-then-paste. Raw control bytes: CTRL-C
-    // `\u{03}`, CTRL-G `\u{07}`, CTRL-O `\u{0f}`, CTRL-R `\u{12}`, CTRL-W
-    // `\u{17}`.
+    @objc func copy(_ sender: Any?) { sendClipboard?(.copy) }
 
-    @objc func copy(_ sender: Any?) {
-        switch currentMode {
-        case .visual: sendFeedkeys?("\"+y")
-        case .select: sendFeedkeys?("\u{0f}\"+ygv\u{07}")
-        default: NSSound.beep()
-        }
-    }
-
-    @objc func cut(_ sender: Any?) {
-        switch currentMode {
-        case .visual: sendFeedkeys?("\"+x")
-        case .select: sendFeedkeys?("\u{0f}\"+x")
-        default: NSSound.beep()
-        }
-    }
+    @objc func cut(_ sender: Any?) { sendClipboard?(.cut) }
 
     @objc func undo(_ sender: Any?) {
         guard let sendUndoRedo else {
@@ -1525,28 +1506,11 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
             sendPaste?(text)
         case .vimRegister:
             // Read the `+` register so its register type is preserved.
-            switch currentMode {
-            case .normal: sendFeedkeys?("\"+gP")
-            case .visual: sendFeedkeys?("\"+P")
-            case .select: sendFeedkeys?("\u{0f}\"+P")
-            case .insert, .replace, .virtualReplace: sendFeedkeys?("\u{12}\u{0f}+")
-            case .commandLine: sendFeedkeys?("\u{12}+")
-            case .terminal: sendFeedkeys?("\u{17}\"+")
-            default: sendFeedkeys?("\u{03}\"+gP")  // operator-pending, etc.
-            }
+            sendClipboard?(.paste)
         }
     }
 
-    override func selectAll(_ sender: Any?) {
-        switch currentMode {
-        case .normal: sendFeedkeys?("ggVG")
-        case .visual, .commandLine: sendFeedkeys?("\u{03}ggVG")
-        case .insert, .replace, .virtualReplace:
-            sendFeedkeys?("\u{0f}gg\u{0f}VG")
-        case .select: sendFeedkeys?("\u{03}gggH\u{0f}G")
-        default: NSSound.beep()
-        }
-    }
+    override func selectAll(_ sender: Any?) { sendClipboard?(.selectAll) }
 
     // Like Undo, the Find actions check Neovim's mode when they run, after
     // any keys typed before them, rather than this snapshot's, so they stay
@@ -1567,7 +1531,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         switch item.action {
         case #selector(copy(_:)), #selector(cut(_:)):
             // Copy and cut only act on a selection.
-            return currentMode == .visual || currentMode == .select
+            return grid?.isVisualMode == true
         case #selector(paste(_:)):
             return Clipboard.contentForPaste() != .none
         case #selector(performTextFinderAction(_:)):

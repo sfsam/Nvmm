@@ -20,9 +20,14 @@ import Foundation
 // MARK: - Modes
 
 /// Neovim's descriptive UI mode, reduced to the cases the UI distinguishes.
+///
+/// Neovim names the mode after its cursor shape, so `visual` covers Select
+/// mode too. Its "visual_select" shape is Visual or Select mode with
+/// 'selection' set to "exclusive". Where Visual and Select mode differ, ask
+/// `nvim_get_mode`.
 nonisolated enum UIMode: Sendable {
     case normal, insert, replace, virtualReplace, commandLine
-    case terminal, visual, select, prompt, other
+    case terminal, visual, prompt, other
 }
 
 /// The text-entry policy a mode implies, driving how committed text is routed.
@@ -39,8 +44,7 @@ nonisolated func classifyUIModeName(_ name: String) -> UIMode? {
     case "vreplace": return .virtualReplace
     case "cmdline_normal", "cmdline_insert", "cmdline_replace": return .commandLine
     case "terminal": return .terminal
-    case "visual": return .visual
-    case "visual_select", "select": return .select
+    case "visual", "visual_select": return .visual
     case "prompt": return .prompt
     default: return nil
     }
@@ -57,13 +61,12 @@ nonisolated func classifyUIModeShortname(_ shortname: String) -> UIMode? {
     case "c", "cv", "ce": return .commandLine
     case "t": return .terminal
     case "v", "V", "\u{16}": return .visual
-    case "s", "S", "\u{13}": return .select
     case "r": return .prompt
     default: return nil
     }
 }
 
-/// True if the mode is a linewise/charwise Visual selection (not Select mode).
+/// True if the mode has a selection: Visual or Select mode.
 nonisolated func isVisualSelection(_ mode: UIMode) -> Bool { mode == .visual }
 
 /// True if a composition preedit should displace cells rather than overwrite them.

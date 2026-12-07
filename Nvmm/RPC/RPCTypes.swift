@@ -30,10 +30,10 @@ nonisolated enum NvimCommand: Sendable {
     /// reports a paste refused because Neovim is blocked awaiting input,
     /// which would otherwise drop the clipboard with no sign to the user.
     case paste(String, refused: @MainActor @Sendable () -> Void)
-    /// A key sequence fed to Neovim via `nvim_feedkeys`, used for mode-aware
-    /// Edit menu actions. The string holds raw control bytes (e.g. `\u{03}` for
-    /// CTRL-C), not `<C-c>`-style notation.
-    case feedkeys(String)
+    /// A mode-aware Copy, Cut, Paste, or Select All. The main-actor callback
+    /// reports one refused because Neovim is blocked or its mode takes no
+    /// such action.
+    case clipboard(ClipboardAction, refused: @MainActor @Sendable () -> Void)
     /// A mode-aware undo-tree operation. The main-actor callback reports
     /// whether Neovim moved through history.
     case undoRedo(

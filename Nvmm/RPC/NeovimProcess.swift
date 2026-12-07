@@ -141,10 +141,11 @@ nonisolated struct VisualSelection: Sendable, Equatable {
     }
 }
 
-/// True for the mode short names that mean a Visual (not Select) selection.
+/// True for the mode short names that mean a Visual or Select selection.
 private nonisolated func isVisualModeName(_ name: String) -> Bool {
     switch name {
-    case "v", "V", "\u{16}", "vs", "Vs", "\u{16}s": return true
+    case "v", "V", "\u{16}", "vs", "Vs", "\u{16}s",
+         "s", "S", "\u{13}": return true
     default: return false
     }
 }
@@ -789,10 +790,8 @@ actor NeovimProcess {
             notify("nvim_ui_set_focus", [.bool(focused)])
         case .paste(let data, let refused):
             if await !paste(data) { await refused() }
-        case .feedkeys(let keys):
-            // Mode "n" (no remapping) with K_SPECIAL escaping, so the raw
-            // control bytes in `keys` are fed literally.
-            notify("nvim_feedkeys", [.string(keys), .string("n"), .bool(true)])
+        case .clipboard(let action, let refused):
+            if await !performClipboard(action) { await refused() }
         case .undoRedo(let action, let reply):
             let outcome = await performUndoRedo(action)
             await reply(outcome)
@@ -919,6 +918,29 @@ actor NeovimProcess {
         notify("nvim_paste", [.string(""), false, .int(MPInteger(3))])
     }
 
+    /// Feeds the keys for one Copy, Cut, Paste, or Select All, picked from
+    /// the mode Neovim reports as it runs. False when Neovim is blocked or
+    /// its mode takes no such action.
+    ///
+    /// A mapping pause is ended before the mode is read, as for Undo. A
+    /// hit-enter prompt that runs requests is dismissed, so the result is
+    /// drawn.
+    private func performClipboard(_ action: ClipboardAction) async -> Bool {
+        guard await !staysBlockedAwaitingInput(),
+              await dismissAnsweringHitEnterPrompt() else { return false }
+        let mode = await mode()
+        if let lua = action.lua(for: mode) {
+            notify("nvim_exec_lua", [.string(lua), .array([])])
+        } else if let keys = action.keys(for: mode) {
+            // Mode "n" (no remapping) with K_SPECIAL escaping, so the raw
+            // control bytes in `keys` are fed literally.
+            notify("nvim_feedkeys", [.string(keys), .string("n"), .bool(true)])
+        } else {
+            return false
+        }
+        return true
+    }
+
     /// Runs one mode-aware Undo or Redo and observes whether Neovim moved in
     /// its undo tree.
     ///
@@ -1011,17 +1033,19 @@ actor NeovimProcess {
         return parseCompositionGeometry(response.result)
     }
 
-    /// Queries the current Visual-mode selection — its screen extent and its
-    /// text — so a Look Up gesture inside a selection looks up the whole
-    /// selection rather than the single word under the pointer. Bounded by a
-    /// short deadline: the gesture is transient, and a late answer would open a
-    /// popover the user has stopped asking for.
+    /// Queries the current Visual or Select selection — its screen extent and
+    /// its text — so a Look Up gesture inside a selection looks up the whole
+    /// selection rather than the single word under the pointer. `getregion()`
+    /// takes a Visual mode, so Select mode is passed as its Visual mode.
+    /// Bounded by a short deadline: the gesture is transient, and a late
+    /// answer would open a popover the user has stopped asking for.
     func getVisualSelection(
         timeout: Duration = .milliseconds(100)) async -> VisualSelection? {
         let expr = """
             [mode(), screenpos(0, line('v'), col('v')), \
             screenpos(0, line('.'), col('.')), \
-            getregion(getpos('v'), getpos('.'), {'type': mode()})]
+            getregion(getpos('v'), getpos('.'), \
+            {'type': tr(mode(), "sS\\<C-s>", "vV\\<C-v>")})]
             """
         guard case .response(let response) = await queryBounded(
                 "nvim_eval", [.string(expr)], timeout: timeout),

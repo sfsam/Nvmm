@@ -597,8 +597,8 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         gridView.sendPaste = { [weak self] text in
             self?.enqueue(.paste(text, refused: { NSSound.beep() }))
         }
-        gridView.sendFeedkeys = { [weak self] keys in
-            self?.enqueue(.feedkeys(keys))
+        gridView.sendClipboard = { [weak self] action in
+            self?.enqueue(.clipboard(action, refused: { NSSound.beep() }))
         }
         gridView.findNext = { [weak self] forward in
             guard let self else { return }
