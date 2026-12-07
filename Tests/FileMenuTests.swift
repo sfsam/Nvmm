@@ -25,6 +25,9 @@ final class NvimModeTests: XCTestCase {
         XCTAssertEqual(classifyNvimMode("r?"), .promptConfirm)
         XCTAssertEqual(classifyNvimMode("rm"), .promptMore)
         XCTAssertEqual(classifyNvimMode("t"), .terminal)
+        XCTAssertEqual(classifyNvimMode("nt"), .normalTerminal)
+        XCTAssertEqual(classifyNvimMode("ntT"), .normalTerminal)
+        XCTAssertTrue(NvimMode.normalTerminal.isTerminal)
 
         // A mode this client does not know is `.unknown`, and `.unknown` is
         // busy, so an unrecognized mode refuses commands rather than guessing.

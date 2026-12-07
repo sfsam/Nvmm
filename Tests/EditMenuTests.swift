@@ -16,7 +16,7 @@ final class EditMenuTests: XCTestCase {
     func testUndoAndRedoKeysFollowTheMode() {
         let groups: [([NvimMode], String?, String?)] = [
             ([.normal, .normalCtrlIInsert, .normalCtrlIReplace,
-              .normalCtrlIVirtualReplace],
+              .normalCtrlIVirtualReplace, .normalTerminal],
              "u", "\u{12}"),
             ([.insert, .insertCompletion, .insertCompletionCtrlX,
               .replace, .replaceCompletion, .replaceCompletionCtrlX,

@@ -52,7 +52,7 @@ private nonisolated func historyKeys(normalKey: String, mode: NvimMode
 ) -> String? {
     switch mode {
     case .normal, .normalCtrlIInsert, .normalCtrlIReplace,
-         .normalCtrlIVirtualReplace:
+         .normalCtrlIVirtualReplace, .normalTerminal:
         normalKey
 
     case .insert, .insertCompletion, .insertCompletionCtrlX,

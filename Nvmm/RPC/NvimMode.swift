@@ -31,6 +31,9 @@ nonisolated enum NvimMode: Sendable, Equatable {
     case exModeVim, exMode
     case promptEnter, promptMore, promptConfirm
     case terminal, commandLine, shell
+    /// Normal mode in a terminal buffer, or one Normal command from Terminal
+    /// mode (CTRL-\ CTRL-O).
+    case normalTerminal
     case normal, normalCtrlIInsert, normalCtrlIReplace, normalCtrlIVirtualReplace
     case operatorPending, operatorPendingForcedChar
     case operatorPendingForcedLine, operatorPendingForcedBlock
@@ -68,7 +71,8 @@ nonisolated enum NvimMode: Sendable, Equatable {
 
     var isCommandLine: Bool { self == .commandLine }
 
-    var isTerminal: Bool { self == .terminal }
+    /// True in a terminal buffer, whose job takes pasted text.
+    var isTerminal: Bool { self == .terminal || self == .normalTerminal }
 
     /// True while an operator awaits its motion (`d`, `y`, … pending).
     var isOperatorPending: Bool {
@@ -113,6 +117,7 @@ nonisolated func classifyNvimMode(_ shortname: String) -> NvimMode {
     case "r?": .promptConfirm
     case "!": .shell
     case "t": .terminal
+    case "nt", "ntT": .normalTerminal
     default: .unknown
     }
 }
