@@ -13,9 +13,9 @@ import Foundation
 
 private nonisolated let controlC = "\u{03}"
 private nonisolated let controlBackslashControlN = "\u{1c}\u{0e}"
+private nonisolated let controlBackslashControlO = "\u{1c}\u{0f}"
 private nonisolated let controlO = "\u{0f}"
 private nonisolated let controlR = "\u{12}"
-private nonisolated let controlW = "\u{17}"
 
 /// An Edit menu operation on the selection or the `+` register. The
 /// register keeps its Vim register type through a copy and a paste.
@@ -83,6 +83,8 @@ private nonisolated func cutKeys(for mode: NvimMode) -> String? {
     }
 }
 
+/// Terminal mode runs one Normal command with CTRL-\ CTRL-O. A put in a
+/// terminal buffer sends the text to the job.
 private nonisolated func pasteKeys(for mode: NvimMode) -> String? {
     switch mode {
     case .visualChar, .visualLine, .visualBlock: "\"+P"
@@ -92,7 +94,7 @@ private nonisolated func pasteKeys(for mode: NvimMode) -> String? {
          .replaceVirtual:
         controlR + controlO + "+"
     case .commandLine, .exModeVim, .exMode: controlR + "+"
-    case .terminal: controlW + "\"+"
+    case .terminal: controlBackslashControlO + "\"+gP"
     default: normalCommandPrefix(for: mode).map { $0 + "\"+gP" }
     }
 }
