@@ -11,8 +11,7 @@
 //
 //  Mode classification lives here too: Neovim describes the current mode with a
 //  name and a short name; `UIMode` reduces those to the small set of
-//  distinctions the UI acts on (text entry, visual selection, composition
-//  displacement).
+//  distinctions the UI acts on (text entry, composition displacement).
 //
 
 import Foundation
@@ -21,13 +20,10 @@ import Foundation
 
 /// Neovim's descriptive UI mode, reduced to the cases the UI distinguishes.
 ///
-/// Neovim names the mode after its cursor shape, so `visual` covers Select
-/// mode too. Its "visual_select" shape is Visual or Select mode with
-/// 'selection' set to "exclusive". Where Visual and Select mode differ, ask
-/// `nvim_get_mode`.
+/// Visual and Select mode are `other`; `Grid.hasSelection` tracks them.
 nonisolated enum UIMode: Sendable {
     case normal, insert, replace, virtualReplace, commandLine
-    case terminal, visual, prompt, other
+    case terminal, prompt, other
 }
 
 /// The text-entry policy a mode implies, driving how committed text is routed.
@@ -44,7 +40,6 @@ nonisolated func classifyUIModeName(_ name: String) -> UIMode? {
     case "vreplace": return .virtualReplace
     case "cmdline_normal", "cmdline_insert", "cmdline_replace": return .commandLine
     case "terminal": return .terminal
-    case "visual", "visual_select": return .visual
     case "prompt": return .prompt
     default: return nil
     }
@@ -60,14 +55,10 @@ nonisolated func classifyUIModeShortname(_ shortname: String) -> UIMode? {
     case "Rv", "Rvc", "Rvx": return .virtualReplace
     case "c", "cv", "ce": return .commandLine
     case "t": return .terminal
-    case "v", "V", "\u{16}": return .visual
     case "r": return .prompt
     default: return nil
     }
 }
-
-/// True if the mode has a selection: Visual or Select mode.
-nonisolated func isVisualSelection(_ mode: UIMode) -> Bool { mode == .visual }
 
 /// True if a composition preedit should displace cells rather than overwrite them.
 nonisolated func displacesForComposition(_ mode: UIMode) -> Bool { mode == .insert }
@@ -211,6 +202,9 @@ nonisolated struct Grid: Sendable {
     private(set) var width = 0
     private(set) var height = 0
     var modeState = ModeState()
+    /// Whether Neovim is in Visual or Select mode. Set from `ModeChanged`,
+    /// since `mode_change` reports "replace" while a float hides the cursor.
+    var hasSelection = false
     var cursorRow = 0
     var cursorCol = 0
     /// Monotonic counter bumped on each flush; 0 means never drawn.
@@ -273,7 +267,6 @@ nonisolated struct Grid: Sendable {
         semanticMode == .prompt || semanticMode == .commandLine
     }
     var acceptsTextInput: Bool { Nvmm.acceptsTextInput(modeState.semantic) }
-    var isVisualMode: Bool { isVisualSelection(modeState.semantic) }
     var displacesForComposition: Bool { Nvmm.displacesForComposition(modeState.semantic) }
     var textEntryMode: TextEntryMode { Nvmm.textEntryMode(for: modeState.semantic) }
 

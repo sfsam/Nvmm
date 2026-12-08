@@ -1531,7 +1531,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         switch item.action {
         case #selector(copy(_:)), #selector(cut(_:)):
             // Copy and cut only act on a selection.
-            return grid?.isVisualMode == true
+            return grid?.hasSelection == true
         case #selector(paste(_:)):
             return Clipboard.contentForPaste() != .none
         case #selector(performTextFinderAction(_:)):
@@ -2409,7 +2409,7 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
         // In Visual mode the selection is what the user is pointing at,
         // and only Neovim knows its text — a linewise or multi-line
         // selection covers more than the row under the pointer.
-        if grid.isVisualMode {
+        if grid.hasSelection {
             requestVisualLookup(at: point, token: token, gridTick: grid.tick)
             return
         }

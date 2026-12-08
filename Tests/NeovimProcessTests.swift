@@ -435,7 +435,7 @@ final class NeovimProcessTests: XCTestCase {
         return .array([.int(1), info])
     }
 
-    private func answerAttachThroughRecentFiles(
+    private func answerAttachThroughModeSetup(
         _ fd: Int32, unpacker: inout MessagePackUnpacker
     ) throws {
         var id = try readRequest(
@@ -446,15 +446,17 @@ final class NeovimProcessTests: XCTestCase {
             fd, method: "nvim_set_client_info", unpacker: &unpacker)
         try writeResponse(fd, id: id)
 
-        id = try readRequest(
-            fd, method: "nvim_exec_lua", unpacker: &unpacker)
-        try writeResponse(fd, id: id)
+        for _ in 0..<2 {
+            id = try readRequest(
+                fd, method: "nvim_exec_lua", unpacker: &unpacker)
+            try writeResponse(fd, id: id)
+        }
     }
 
     private func answerAttachPreamble(
         _ fd: Int32, unpacker: inout MessagePackUnpacker
     ) throws {
-        try answerAttachThroughRecentFiles(fd, unpacker: &unpacker)
+        try answerAttachThroughModeSetup(fd, unpacker: &unpacker)
 
         var id = try readRequest(
             fd, method: "nvim_exec_lua", unpacker: &unpacker)
@@ -958,7 +960,7 @@ final class NeovimProcessTests: XCTestCase {
         ) throws {
             switch self {
             case .startup:
-                try test.answerAttachThroughRecentFiles(fd, unpacker: &unpacker)
+                try test.answerAttachThroughModeSetup(fd, unpacker: &unpacker)
             case .documentState:
                 try test.answerAttachPreamble(fd, unpacker: &unpacker)
             case .progress:
@@ -1605,6 +1607,27 @@ final class NeovimProcessTests: XCTestCase {
             XCTAssertEqual(response.result.arrayValue,
                            [.bool(true), .bool(true), .bool(true), .bool(true),
                             .bool(true)])
+        }
+    }
+
+    /// A float over the cursor makes `mode_change` report "replace" in every
+    /// mode, so the selection follows `ModeChanged` instead.
+    func testSelectionSurvivesFloatOverCursor() async throws {
+        try await withNvim { process in
+            try await attachLinegridUI(process)
+            let float = """
+                vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true),
+                  false, {relative='cursor', row=0, col=0, width=5, height=1,
+                  focusable=false})
+                """
+            _ = try await process.request(
+                "nvim_exec_lua", [.string(float), .array([])])
+            _ = try await process.request("nvim_input", [.string("v")])
+            let selected = await awaitFirst(process.grids) { $0.hasSelection }
+            XCTAssertEqual(selected?.semanticMode, .replace)
+            _ = try await process.request("nvim_input", [.string("<Esc>")])
+            let cleared = await awaitFirst(process.grids) { !$0.hasSelection }
+            XCTAssertNotNil(cleared)
         }
     }
 

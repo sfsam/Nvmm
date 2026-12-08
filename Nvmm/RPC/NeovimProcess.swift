@@ -1177,6 +1177,11 @@ actor NeovimProcess {
                     documentStatesContinuation.yield(value)
                 }
                 return
+            case "mode_changed":
+                if let mode = arguments.first?.stringValue {
+                    ui.setHasSelection(isVisualModeName(mode))
+                }
+                return
             case "background_option":
                 if arguments.count == 1,
                    let value = arguments[0].stringValue,
@@ -1402,6 +1407,15 @@ extension NeovimProcess {
               !recentFiles.isError else {
             return attachFailure(
                 recentFilesOutcome, String(localized: "Recent-files setup"))
+        }
+
+        // Install this before attaching, so the attach's first flush already
+        // shows the mode it reports.
+        let modeOutcome = await requestWaiting(
+            "nvim_exec_lua", [.string(Self.modeAutocmdLua), .array([])],
+            until: deadline)
+        guard case .response(let mode) = modeOutcome, !mode.isError else {
+            return attachFailure(modeOutcome, String(localized: "Mode setup"))
         }
 
         // Install this before attaching so it observes this channel's UIEnter.
@@ -1681,6 +1695,17 @@ extension NeovimProcess {
             end
             vim.rpcnotify(0, 'progress', data)
           end})
+        """
+
+    /// Reports each mode change, and the mode at attach: a server that
+    /// another UI is using may not be in Normal mode.
+    private static let modeAutocmdLua = """
+        local group = vim.api.nvim_create_augroup('NvmmMode', {clear=true})
+        vim.api.nvim_create_autocmd('ModeChanged', {group=group,
+          callback=function()
+            vim.rpcnotify(0, 'mode_changed', vim.v.event.new_mode)
+          end})
+        vim.rpcnotify(0, 'mode_changed', vim.api.nvim_get_mode().mode)
         """
 
     /// Reports successful reads and writes of ordinary local files. This is

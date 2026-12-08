@@ -779,6 +779,11 @@ nonisolated final class UIController {
     func setDocumentState(_ value: DocumentState) {
         documentState = value
     }
+
+    /// Records whether Neovim has a selection, shown from the next flush.
+    func setHasSelection(_ value: Bool) {
+        writing.hasSelection = value
+    }
 }
 
 /// Extracts a signed `Int` from a MessagePack integer, or nil for non-integers.
