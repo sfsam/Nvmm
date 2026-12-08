@@ -390,8 +390,9 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     /// behind a socket another process forwards, so it never is.
     private var launchedServer = true
 
-    /// Whether this window can accept a help result now.
-    var canOpenHelp: Bool {
+    /// Whether this window can open a help topic or files now. Until it is
+    /// ready, what its Neovim is sent is dropped.
+    var canOpen: Bool {
         !hasExited && isReady && process != nil
     }
 

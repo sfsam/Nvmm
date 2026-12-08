@@ -412,9 +412,18 @@ extension NeovimProcess {
     /// `open`, Open Recent. A hit-enter prompt that runs requests is dismissed
     /// first, so they open in view. If it stays up, they are opened anyway,
     /// and show once the prompt is answered, as they always have.
-    func openInView(_ paths: [String], inBuffers: Bool) async {
+    ///
+    /// `command`, an Ex command, runs in the same call as the open, so an
+    /// open that raises, as E37 or an aborted swap-file prompt does, stops
+    /// it from running in the user's own document.
+    func openInView(_ paths: [String], inBuffers: Bool,
+                    command: String? = nil) async {
         _ = await dismissAnsweringHitEnterPrompt()
-        open(paths, inBuffers: inBuffers)
+        guard let command else { return open(paths, inBuffers: inBuffers) }
+        let helper = inBuffers ? "open_buffers" : "open_tabs"
+        notify("nvim_exec_lua", [
+            .string("local p, c = ... _G.nvmm.\(helper)(p) vim.cmd(c)"),
+            .array([mpStrings(paths), .string(command)])])
     }
 
     /// How many of the given paths already have a buffer. Nil when the query

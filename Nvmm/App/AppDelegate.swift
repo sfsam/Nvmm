@@ -265,13 +265,65 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         !windows.contains(where: \.isAwaitingFirstShow)
     }
 
-    /// Opens files handed over by the Finder, the `open` tool, or a service.
+    /// Opens files handed over by the Finder, the `open` tool, or a service,
+    /// and `nvmm://open` links (see `OpenLink`), each to its own file.
     ///
     /// With no window running, the files are passed to a new Neovim as
     /// arguments. Otherwise they are opened over RPC into whichever existing
     /// window suits them best.
+    ///
+    /// A link's alert waits in a task: a modal alert here would hold up the
+    /// event that brought the link and, on a cold launch, the launch itself.
     func application(_ application: NSApplication, open urls: [URL]) {
-        openApplicationPaths(urls.map(\.path))
+        openApplicationPaths(urls.filter(\.isFileURL).map(\.path))
+        for url in urls where !url.isFileURL {
+            guard let link = OpenLink(url) else {
+                Task { self.presentUnopenableLink(url) }
+                continue
+            }
+            guard link.isDownloaded else {
+                openApplicationPaths([link.path], command: link.cursorCommand)
+                continue
+            }
+            Task {
+                guard self.confirmOpeningDownload(link.path) else { return }
+                self.openApplicationPaths([link.path],
+                                          command: link.cursorCommand)
+            }
+        }
+    }
+
+    /// Asks before a link opens a downloaded file. A link can come from any
+    /// web page, and opening a file can run the plugins and language servers
+    /// the user's Neovim starts for it.
+    private func confirmOpeningDownload(_ path: String) -> Bool {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        let name = (path as NSString).lastPathComponent
+        alert.messageText = String(localized: "Open “\(name)” from a Link?")
+        alert.informativeText = String(localized: """
+            \(path)
+
+            This was downloaded from the internet. Opening it can run the \
+            plugins and language servers your Neovim starts for it.
+            """)
+        alert.addButton(withTitle: String(localized: "Open"))
+        alert.addButton(withTitle: String(localized: "Cancel"))
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Reports a link that names nothing Nvmm can open.
+    private func presentUnopenableLink(_ url: URL) {
+        let alert = NSAlert()
+        alert.alertStyle = .warning
+        alert.messageText = String(localized: "Could Not Open Link")
+        alert.informativeText = String(localized: """
+            \(url.absoluteString)
+
+            A link must name an existing file or folder on this Mac, as in \
+            nvmm://open?url=file:///etc/profile&line=20.
+            """)
+        alert.runModal()
     }
 
     /// Handles a standard Open Recent selection in this non-NSDocument app.
@@ -282,16 +334,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Applies one policy to Open Recent, Finder, `open`, and services.
-    private func openApplicationPaths(_ paths: [String]) {
+    /// Applies one policy to Open Recent, Finder, `open`, services, and
+    /// links. `command` is an Ex command run once the paths are open.
+    ///
+    /// A window still starting is passed over, since its Neovim drops what
+    /// it is sent until it is ready.
+    private func openApplicationPaths(_ paths: [String],
+                                      command: String? = nil) {
         guard !paths.isEmpty else { return }
-        let candidates = windows
+        let candidates = windows.filter(\.canOpen)
         if candidates.isEmpty {
-            openWindow(files: paths)
+            openWindow(files: paths,
+                       arguments: command.map { ["-c", $0] } ?? [])
             return
         }
         Task {
-            await self.bestWindow(for: paths, among: candidates)?.open(paths: paths)
+            await self.bestWindow(for: paths, among: candidates)?
+                .open(paths: paths, command: command)
         }
     }
 
@@ -325,7 +384,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             mostOpen = count
             best = controller
         }
-        return best ?? frontmostWindow ?? candidates.first
+        return best ?? candidates.first { $0 === frontmostWindow }
+            ?? candidates.first
     }
 
     // MARK: - Command-line helper
@@ -365,11 +425,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             return
         }
 
+        // A window still starting is passed over; see `openApplicationPaths`.
         let paths = request.absoluteFiles
+        let ready = candidates.filter(\.canOpen)
         Task { @MainActor in
             if let controller = await self.bestWindow(for: paths,
-                                                      among: candidates),
-               !controller.hasExited {
+                                                      among: ready),
+               controller.canOpen {
                 controller.open(paths: paths)
                 channel.accepted(wait: false)
             } else {
@@ -424,10 +486,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// not count as a window here. Quitting then would take away the panel
     /// the user is working in — for instance to fix a Neovim path that just
     /// failed the only editor window — so the app stays while it is visible.
+    ///
+    /// It also stays for a window that is starting, not yet on screen:
+    /// closing a link's alert asks this just after one starts.
     func applicationShouldTerminateAfterLastWindowClosed(
         _ sender: NSApplication) -> Bool {
         Settings.terminateAfterLastWindow
             && settingsWindow?.window?.isVisible != true
+            && !windows.contains(where: \.isAwaitingFirstShow)
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -547,7 +613,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// less than a separate window whose Neovim differs from the user's.
     private func openHelp(_ topic: String) {
         guard let controller = frontmostWindow,
-              controller.canOpenHelp else {
+              controller.canOpen else {
             openWindow(arguments: ["-c", "help \(topic)"])
             return
         }

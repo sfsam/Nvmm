@@ -79,11 +79,13 @@ extension WindowController {
     /// Opens paths in this window, following the buffers-instead-of-tabs
     /// preference, and brings the window forward. Used by the Finder and
     /// drag-and-drop open paths, which choose a window before opening.
-    func open(paths: [String]) {
+    /// `command` is an Ex command run once the paths are open.
+    func open(paths: [String], command: String? = nil) {
         guard let process, !paths.isEmpty else { return }
         Task {
             await process.openInView(
-                paths, inBuffers: Settings.openFilesInBuffers)
+                paths, inBuffers: Settings.openFilesInBuffers,
+                command: command)
             window?.makeKeyAndOrderFront(nil)
         }
     }
