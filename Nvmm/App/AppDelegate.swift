@@ -58,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillFinishLaunching(_ notification: Notification) {
         Settings.registerDefaults()
         NSApp.registerUserInterfaceItemSearchHandler(helpSearchController)
+        NSApp.registerServicesMenuSendTypes([.string], returnTypes: [.string])
+        NSApp.servicesProvider = self
         // A test host must not serve the CLI endpoint. It shares the endpoint
         // path with an interactive build, so whichever binds second runs
         // without a control channel; and the socket would outlive the host.
@@ -386,6 +388,51 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         return best ?? candidates.first { $0 === frontmostWindow }
             ?? candidates.first
+    }
+
+    // MARK: - Services
+
+    /// New Nvmm Buffer With Selection: the text opens in the frontmost
+    /// window as New would make a document. When none can take it now, it
+    /// waits for a window that is still starting, or for a new one.
+    @objc func newBufferWithSelection(
+        _ pboard: NSPasteboard, userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        guard let text = pboard.string(forType: .string), !text.isEmpty
+        else { return }
+        // Refused here too, so it opens no window only to be refused there.
+        guard text.utf8.count <= serviceTextMaximumBytes else {
+            return NSSound.beep()
+        }
+        // Another app is active, and an inactive app may have no key or
+        // main window, so the frontmost is found by window order.
+        let frontmost = NSApp.orderedWindows.lazy
+            .compactMap { $0.windowController as? WindowController }
+            .first(where: \.canOpen)
+        NSApp.activate(ignoringOtherApps: true)
+        if let controller = frontmost ?? windows.first(where: \.canOpen) {
+            return controller.newDocument(text: text)
+        }
+        let controller = windows.first(where: \.isStarting) ?? openWindow()
+        controller.pendingDocumentTexts.append(text)
+    }
+
+    /// New Nvmm Window Here: a window whose Neovim starts in the folder, or
+    /// in the folder holding the file.
+    @objc func newWindowHere(
+        _ pboard: NSPasteboard, userData: String?,
+        error: AutoreleasingUnsafeMutablePointer<NSString?>
+    ) {
+        guard let url = pboard.readObjects(
+                forClasses: [NSURL.self],
+                options: [.urlReadingFileURLsOnly: true])?.first as? URL
+        else { return }
+        let isFolder = (try? url.resolvingSymlinksInPath()
+            .resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+        NSApp.activate(ignoringOtherApps: true)
+        openWindow(directory: isFolder
+                   ? url.path : url.deletingLastPathComponent().path)
     }
 
     // MARK: - Command-line helper

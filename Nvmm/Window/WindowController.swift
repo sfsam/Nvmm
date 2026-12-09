@@ -230,6 +230,13 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     // True once UI setup finishes. An earlier visible startup prompt separately
     // permits resize forwarding because its redraw proves the UI is attached.
     private var isReady = false
+    /// Text services sent before this window could take it, each opened as
+    /// a document once the window is ready.
+    var pendingDocumentTexts: [String] = []
+
+    /// Whether this window's Neovim is still starting, so it can take
+    /// documents once it is ready.
+    var isStarting: Bool { !hasExited && !isReady }
     private var startupInputVisible = false
     private var startupResizePending = false
     private var appearancePublishingReady = false
@@ -634,6 +641,12 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         }
         gridView.fetchVisualSelection = { [weak self] in
             await self?.process?.getVisualSelection() ?? nil
+        }
+        gridView.selectedTextNow = { [weak self] in
+            self?.process?.selectedTextNow()
+        }
+        gridView.replaceSelection = { [weak self] text in
+            self?.enqueue(.replaceSelection(text, refused: { NSSound.beep() }))
         }
         scrollerController.onScroll = { [weak self] line in
             self?.scrollToLine(line)
@@ -1192,7 +1205,17 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             self.connectFallback = nil
             self.currentServerAddress = address
             self.startStartupTimeout()
-            Task { await process.activateGUIStartup() }
+            let texts = self.pendingDocumentTexts
+            self.pendingDocumentTexts = []
+            Task {
+                await process.activateGUIStartup()
+                for text in texts {
+                    if await !process.newDocument(
+                        inBuffers: Settings.openFilesInBuffers, text: text) {
+                        NSSound.beep()
+                    }
+                }
+            }
 
             await gridTask.value
 

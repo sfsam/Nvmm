@@ -30,6 +30,10 @@ nonisolated enum NvimCommand: Sendable {
     /// reports a paste refused because Neovim is blocked awaiting input,
     /// which would otherwise drop the clipboard with no sign to the user.
     case paste(String, refused: @MainActor @Sendable () -> Void)
+    /// A service's text, put in place of the selection, or pasted at the
+    /// cursor when there is none. The main-actor callback reports text
+    /// refused because Neovim is blocked or the buffer refused the change.
+    case replaceSelection(String, refused: @MainActor @Sendable () -> Void)
     /// A mode-aware Copy, Cut, Paste, or Select All. The main-actor callback
     /// reports one refused because Neovim is blocked or its mode takes no
     /// such action.
@@ -182,6 +186,10 @@ typealias RequestHandler =
 
 /// The maximum UTF-8 payload in one streaming `nvim_paste` request.
 nonisolated let nvimPasteChunkBytes = 256 << 10
+
+/// The most UTF-8 text a service sends or receives, well inside what one
+/// RPC message may carry either way.
+nonisolated let serviceTextMaximumBytes = 2 << 20
 
 /// Splits text at valid UTF-8 boundaries without changing its contents.
 ///

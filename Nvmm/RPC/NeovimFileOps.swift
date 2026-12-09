@@ -426,6 +426,35 @@ extension NeovimProcess {
             .array([mpStrings(paths), .string(command)])])
     }
 
+    /// Opens a document holding text from another app, as New does, but in
+    /// a pristine untitled window it fills that one, as opening a file does.
+    /// Like a file opened from outside, it goes in view of a hit-enter
+    /// prompt that runs requests, and waits out any other.
+    func newDocument(inBuffers: Bool, text: String) async -> Bool {
+        _ = await dismissAnsweringHitEnterPrompt()
+        var lines = text.replacing("\r\n", with: "\n")
+            .split(separator: "\n", omittingEmptySubsequences: false)
+            .map(String.init)
+        if lines.count > 1, lines.last == "" { lines.removeLast() }
+        let lua = """
+            local command, lines = ...
+            if not (vim.fn.bufnr('$') == 1 and vim.fn.line('$') == 1
+                and vim.fn.bufname(1) == '' and vim.fn.getline(1) == ''
+                and vim.bo.modifiable and vim.bo.buftype == '') then
+              vim.cmd(command)
+            end
+            vim.api.nvim_buf_set_lines(0, 0, -1, true, lines)
+            """
+        let arguments: [MPValue] = [.string(lua), .array([
+            .string(inBuffers ? "hide enew" : "tabnew"), mpStrings(lines)])]
+        switch await sendServiceText(
+            "nvim_exec_lua", arguments, bytes: text.utf8.count) {
+        case .done(let response): return !response.isError
+        case .refused: return false
+        case .unknown: return true
+        }
+    }
+
     /// How many of the given paths already have a buffer. Nil when the query
     /// timed out or failed, which the caller reads as "no idea", not zero.
     func openCount(_ paths: [String],

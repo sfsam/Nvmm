@@ -42,6 +42,43 @@
 			</array>
 		</dict>
 	</array>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>New Nvmm Buffer With Selection</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>newBufferWithSelection</string>
+			<key>NSPortName</key>
+			<string>Nvmm</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.utf8-plain-text</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>New Nvmm Window Here</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>newWindowHere</string>
+			<key>NSPortName</key>
+			<string>Nvmm</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.file-url</string>
+			</array>
+		</dict>
+	</array>
 	<key>SUFeedURL</key>
 	<string>https://mowglii.com/nvmm/appcast.xml</string>
 	<key>SUScheduledCheckInterval</key>

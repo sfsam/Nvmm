@@ -90,6 +90,20 @@ extension WindowController {
         }
     }
 
+    /// Opens a document holding `text` and brings the window forward, for
+    /// the New Nvmm Buffer With Selection service. A window not yet shown
+    /// shows itself once its first grid is drawn. Text Neovim refuses or
+    /// that is too long to send is reported.
+    func newDocument(text: String) {
+        guard let process else { return }
+        Task {
+            guard await process.newDocument(
+                inBuffers: Settings.openFilesInBuffers, text: text)
+            else { return NSSound.beep() }
+            if !isAwaitingFirstShow { window?.makeKeyAndOrderFront(nil) }
+        }
+    }
+
     // MARK: - Save
 
     /// Writes the current buffer, asking for a filename if it has none.

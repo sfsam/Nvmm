@@ -790,6 +790,8 @@ actor NeovimProcess {
             notify("nvim_ui_set_focus", [.bool(focused)])
         case .paste(let data, let refused):
             if await !paste(data) { await refused() }
+        case .replaceSelection(let text, let refused):
+            if await !replaceSelection(text) { await refused() }
         case .clipboard(let action, let refused):
             if await !performClipboard(action) { await refused() }
         case .undoRedo(let action, let reply):
@@ -917,6 +919,118 @@ actor NeovimProcess {
         guard phase == 1 || phase == 2 else { return }
         notify("nvim_paste", [.string(""), false, .int(MPInteger(3))])
     }
+
+    /// Puts a service's text in place of the selection with `P` from
+    /// register 0. Restoring register 0 after leaves every register as it
+    /// was, the unnamed one included, where `nvim_paste` would change them.
+    /// The text is put as the selection was made: by character, by line,
+    /// or as a block when it has as many lines as the block, with or
+    /// without a final newline. With no selection, the text is pasted.
+    ///
+    /// An answer that comes too late is not followed by a paste, since the
+    /// selection may yet be replaced. A refused change, or text too long to
+    /// send, is reported.
+    private func replaceSelection(_ data: String) async -> Bool {
+        let text = data.replacing("\r\n", with: "\n")
+        guard await !staysBlockedAwaitingInput() else { return false }
+        switch await sendServiceText(
+            "nvim_exec_lua",
+            [.string(Self.replaceSelectionLua), .array([.string(text)])],
+            bytes: text.utf8.count) {
+        case .done(let response) where response.result.isNull:
+            return response.isError ? false : await paste(text)
+        case .done(let response): return !response.isError
+        case .refused: return false
+        case .unknown: return true
+        }
+    }
+
+    /// Whether a request carrying a service's text is still unanswered.
+    /// One at a time keeps such text, `serviceTextMaximumBytes` each, from
+    /// filling the outbound queue, which ends the connection when full.
+    private var serviceTextUnanswered = false
+
+    /// Sends a request carrying a service's text, once an earlier one is
+    /// answered. Refused when the text is too long or the earlier one stays
+    /// unanswered. The request is never cancelled, so past the deadline it
+    /// may still run. The reply is polled for, since a task group would
+    /// wait for it even past the deadline.
+    func sendServiceText(_ method: String, _ arguments: [MPValue],
+                         bytes: Int) async -> CommandResult {
+        guard bytes <= serviceTextMaximumBytes,
+              await waitUntil(seconds: 2, { !serviceTextUnanswered })
+        else { return .refused }
+        serviceTextUnanswered = true
+        let answered = OSAllocatedUnfairLock(initialState: false)
+        let reply = Task {
+            defer {
+                serviceTextUnanswered = false
+                answered.withLock { $0 = true }
+            }
+            return try? await request(method, arguments)
+        }
+        guard await waitUntil(seconds: 2, { answered.withLock { $0 } })
+        else { return .unknown }
+        return await reply.value.map { .done($0) } ?? .unknown
+    }
+
+    /// Polls `condition` until it holds, or false once `seconds` pass or
+    /// the task is cancelled, when sleeping would return at once.
+    private func waitUntil(seconds: Int,
+                           _ condition: () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(seconds))
+        while !condition() {
+            guard ContinuousClock.now < deadline,
+                  (try? await Task.sleep(for: .milliseconds(10))) != nil
+            else { return false }
+        }
+        return true
+    }
+
+    /// Neovim saves and restores what `.` repeats around autocommands, so
+    /// the put runs in one and `.` still repeats the user's last change.
+    /// It is nested so the put's own autocommands, ModeChanged among them,
+    /// still run.
+    private static let replaceSelectionLua = #"""
+        local text = ...
+        local mode = vim.fn.mode()
+        if not mode:find('^[vVsS\22\19]') then return nil end
+        local type = mode:find('^[VS]') and 'l' or 'c'
+        if mode == '\22' or mode == '\19' then
+          local lines = math.abs(vim.fn.line('v') - vim.fn.line('.')) + 1
+          for _, block in ipairs({text, (text:gsub('\n$', ''))}) do
+            if select(2, block:gsub('\n', '')) + 1 == lines then
+              text, type = block, 'b'
+              break
+            end
+          end
+        end
+        local zero = vim.fn.getreginfo('0')
+        vim.fn.setreg('0', text, type)
+        local select_mode = mode:find('^[sS\19]')
+        if select_mode then vim.cmd('normal! \7') end
+        local ok, err
+        local group = vim.api.nvim_create_augroup('NvmmReplaceSelection', {})
+        vim.api.nvim_create_autocmd('User', {
+          group = group, pattern = 'NvmmReplaceSelection', nested = true,
+          callback = function() ok, err = pcall(vim.cmd, 'normal! "0P') end,
+        })
+        vim.api.nvim_exec_autocmds('User', {
+          group = group, pattern = 'NvmmReplaceSelection', modeline = false,
+        })
+        vim.api.nvim_del_augroup_by_id(group)
+        if ok == nil then ok, err = pcall(vim.cmd, 'normal! "0P') end
+        vim.fn.setreg('0', zero)
+        if ok then return true end
+        -- A put that ran left Visual mode, though an autocommand it set off
+        -- failed: that error is shown rather than read as a refusal.
+        if not vim.fn.mode():find('^[vV\22]') then
+          vim.api.nvim_echo({{err}}, true, {err = true})
+          return true
+        end
+        if select_mode then vim.cmd('normal! \7') end
+        error(err, 0)
+        """#
 
     /// Feeds the keys for one Copy, Cut, Paste, or Select All, picked from
     /// the mode Neovim reports as it runs. False when Neovim is blocked or
@@ -1051,6 +1165,67 @@ actor NeovimProcess {
                 "nvim_eval", [.string(expr)], timeout: timeout),
               !response.isError else { return nil }
         return parseVisualSelection(response.result)
+    }
+
+    /// The text of the Visual or Select selection, for a service, read
+    /// with a yank: `getregion` leaves out a line break the selection takes
+    /// in and ignores `$` in a block, where the put that replaces the
+    /// selection does not. The register, marks, selection, and view the
+    /// yank changes are put back. Only the unnamed register's target is,
+    /// since writing its text to a clipboard register would call the
+    /// clipboard provider, answered on the main thread that waits here.
+    /// Nil with no selection, text too long to receive, or no answer within
+    /// the deadline.
+    func selectedText(
+        timeout: Duration = .milliseconds(250)) async -> String? {
+        let lua = #"""
+            local mode = vim.fn.mode()
+            if not mode:find('^[vVsS\22\19]') then return nil end
+            local view = vim.fn.winsaveview()
+            local z, unnamed = vim.fn.getreginfo('z'), vim.fn.getreginfo('"')
+            local marks = {}
+            for _, mark in ipairs({"'<", "'>", "'[", "']"}) do
+              marks[mark] = vim.fn.getpos(mark)
+            end
+            local select_mode = mode:find('^[sS\19]')
+            if select_mode then vim.cmd('noautocmd normal! \7') end
+            vim.cmd('noautocmd normal! "zygv')
+            if select_mode then vim.cmd('noautocmd normal! \7') end
+            local text = vim.fn.getreg('z')
+            vim.fn.setreg('z', z)
+            -- With no target, `"` named an empty register, and any empty
+            -- one reads the same. An empty table would clear register 0.
+            local target = unnamed.points_to
+            for name in ('z0123456789abcdefghijklmnopqrstuvwxy'):gmatch('.') do
+              if target then break end
+              if vim.tbl_isempty(vim.fn.getreginfo(name)) then target = name end
+            end
+            if target then vim.fn.setreg('"', {points_to = target}) end
+            for mark, pos in pairs(marks) do vim.fn.setpos(mark, pos) end
+            vim.fn.winrestview(view)
+            if #text <= ... then return text end
+            """#
+        let limit = MPValue.int(MPInteger(serviceTextMaximumBytes))
+        guard case .response(let response) = await queryBounded(
+                "nvim_exec_lua", [.string(lua), .array([limit])],
+                timeout: timeout)
+        else { return nil }
+        return response.result.stringValue
+    }
+
+    /// `selectedText`, waited for on the calling thread: AppKit takes a
+    /// service's text before the call that asks for it returns. The main
+    /// thread may wait here, since nothing in a request's path runs there.
+    nonisolated func selectedTextNow() -> String? {
+        let done = DispatchSemaphore(value: 0)
+        let text = OSAllocatedUnfairLock<String?>(initialState: nil)
+        Task {
+            let selected = await selectedText()
+            text.withLock { $0 = selected }
+            done.signal()
+        }
+        _ = done.wait(timeout: .now() + .milliseconds(300))
+        return text.withLock { $0 }
     }
 
     private func cancel(id: UInt64) {

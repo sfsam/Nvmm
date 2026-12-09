@@ -223,6 +223,13 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
     /// tick that were current when the gesture happened.
     var fetchVisualSelection: (() async -> VisualSelection?)?
 
+    /// The selected text for a service, waited for: AppKit takes it before
+    /// returning. Nil with no selection or no answer in time.
+    var selectedTextNow: (() -> String?)?
+
+    /// Puts a service's text in place of the selection, or at the cursor.
+    var replaceSelection: ((String) -> Void)?
+
     /// Per-button drag state. A `nil` origin means the press began outside the
     /// grid, so its drag and release are ignored. `location` and `modifiers`
     /// hold the most recent drag so the drag timer can resend it.
@@ -1475,6 +1482,19 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
 
     @objc func cut(_ sender: Any?) { sendClipboard?(.cut) }
 
+    /// Services take the selection as text, and may give text back to put
+    /// in its place, or at the cursor when nothing is selected.
+    override func validRequestor(
+        forSendType sendType: NSPasteboard.PasteboardType?,
+        returnType: NSPasteboard.PasteboardType?
+    ) -> Any? {
+        let sends = sendType == nil
+            || sendType == .string && grid?.hasSelection == true
+        if sends, returnType == nil || returnType == .string { return self }
+        return super.validRequestor(forSendType: sendType,
+                                    returnType: returnType)
+    }
+
     @objc func undo(_ sender: Any?) {
         guard let sendUndoRedo else {
             NSSound.beep()
@@ -2449,6 +2469,21 @@ final class GridView: NSView, CALayerDelegate, NSTextInputClient,
                 for: self.lookupController.attributedString(selection.text),
                 at: anchor)
         }
+    }
+}
+
+extension GridView: NSServicesMenuRequestor {
+    func writeSelection(to pboard: NSPasteboard,
+                        types: [NSPasteboard.PasteboardType]) -> Bool {
+        guard let text = selectedTextNow?() else { return false }
+        pboard.clearContents()
+        return pboard.setString(text, forType: .string)
+    }
+
+    func readSelection(from pboard: NSPasteboard) -> Bool {
+        guard let text = pboard.string(forType: .string) else { return false }
+        replaceSelection?(text)
+        return true
     }
 }
 
