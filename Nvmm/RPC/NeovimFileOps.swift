@@ -215,7 +215,7 @@ extension NeovimProcess {
             case .promptEnter, .timedOut: break
             default: return !mode.isBusy && !mode.isPrompt
             }
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
         }
         return false
     }

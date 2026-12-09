@@ -554,7 +554,7 @@ actor NeovimProcess {
         let deadline = clock.now.advanced(by: .milliseconds(500))
         while clock.now < deadline,
               standardErrorCapture?.isFinished == false {
-            try? await Task.sleep(for: .milliseconds(10))
+            do { try await Task.sleep(for: .milliseconds(10)) } catch { break }
         }
         return LaunchFailure(
             path: path, termination: termination,
