@@ -32,4 +32,15 @@ final class WindowDocumentTests: XCTestCase {
         XCTAssertNil(WindowController.representedDocumentURL(
             for: .empty, documentPathsAreLocal: true))
     }
+
+    /// With no title from Neovim, the window names the buffer as a Mac
+    /// document window does, whether or not the file exists here.
+    func testDocumentTitleIsTheFileNameOrUntitled() {
+        let state = DocumentState(path: "/no/such/dir/notes.txt",
+                                  isModified: true)
+        XCTAssertEqual(WindowController.documentTitle(for: state),
+                       "notes.txt")
+        XCTAssertEqual(WindowController.documentTitle(for: .empty),
+                       "Untitled")
+    }
 }

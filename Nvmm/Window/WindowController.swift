@@ -274,9 +274,17 @@ final class WindowController: NSWindowController, NSWindowDelegate,
     // but does not own the window or affect its quit behavior.
     private var cliResponseChannel: CLIResponseChannel?
 
-    // The title Neovim last set. Shown while the window is not being resized; a
-    // live resize replaces it with the grid size and restores it when it ends.
+    // The title Neovim last set, empty while its 'title' option is off. Shown
+    // while the window is not being resized; a live resize replaces it with
+    // the grid size and restores it when it ends.
     private var currentTitle = String(localized: "NVIM")
+
+    // The current buffer's name, shown when Neovim sets an empty title.
+    private var documentTitle = WindowController.documentTitle(for: .empty)
+
+    private var displayedTitle: String {
+        currentTitle.isEmpty ? documentTitle : currentTitle
+    }
 
     // The default background color last applied to the window, so the content
     // background is only updated when it changes.
@@ -1491,7 +1499,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         if !hasShownWindow, shouldShow { showInitialWindow() }
 
         currentTitle = grid.title
-        if liveResizeDepth == 0 { window?.title = currentTitle }
+        if liveResizeDepth == 0 { window?.title = displayedTitle }
         if startupResizePending {
             if grid.size == lastGridSize { startupResizePending = false }
         } else {
@@ -1560,12 +1568,23 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         return URL(fileURLWithPath: path).standardizedFileURL
     }
 
+    /// The title for a buffer when Neovim sets none, as with 'title' off:
+    /// its file name, or "Untitled" when it has no name.
+    nonisolated static func documentTitle(for state: DocumentState) -> String {
+        guard let path = state.path else {
+            return String(localized: "Untitled", comment: "An unnamed buffer")
+        }
+        return (path as NSString).lastPathComponent
+    }
+
     /// Applies the current buffer identity and edited state as one snapshot.
     private func applyDocumentState(_ state: DocumentState) {
         window?.isDocumentEdited = state.isModified
         documentURL = Self.representedDocumentURL(
             for: state, documentPathsAreLocal: documentPathsAreLocal)
         applyDocumentProxyIcon()
+        documentTitle = Self.documentTitle(for: state)
+        if liveResizeDepth == 0 { window?.title = displayedTitle }
     }
 
     /// Attaches or detaches the resolved document URL, which is what puts
@@ -2028,7 +2047,7 @@ final class WindowController: NSWindowController, NSWindowDelegate,
             self.liveResizeDepth = max(0, self.liveResizeDepth - 1)
             guard self.liveResizeDepth == 0 else { return }
             self.snapWindowToGrid()
-            self.window?.title = self.currentTitle
+            self.window?.title = self.displayedTitle
             self.saveFrame()
         }
     }
