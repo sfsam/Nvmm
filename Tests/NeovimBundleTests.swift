@@ -20,6 +20,9 @@ final class NeovimBundleTests: XCTestCase {
             // A -c value is a value, never a layout option.
             ("command value is not a layout", ["-c", "-d"], ["one"], false,
              ["--embed", "-p", "-c", "-d", "--", "one"]),
+            // A -u value is a config file, never a layout option.
+            ("config value is not a layout", ["-u", "-d"], ["one"], false,
+             ["--embed", "-p", "-u", "-d", "--", "one"]),
             // Without the separator Neovim reads these names as a command and
             // an option: "+quit" fails with E492, "-R" with an unknown option.
             ("files named like options", [], ["+quit", "-R", "-"], true,

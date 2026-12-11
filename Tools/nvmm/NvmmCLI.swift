@@ -34,10 +34,11 @@ Options:
   -O                Open one vertical window per file
   -p                Open one tabpage per file
   -R                Read-only mode
+  -u <config>       Use this config file instead of init.lua or init.vim
   --clean           Factory defaults - no user config or plugins
   --reuse           Reuse the best existing Nvmm window
                     Cannot be combined with -, +cmd, -c, -d, -o,
-                    -O, -p, -R, --clean, or -f/--wait
+                    -O, -p, -R, -u, --clean, or -f/--wait
 """
 
 @main

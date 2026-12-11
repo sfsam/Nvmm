@@ -24,10 +24,13 @@ final class CLIProtocolTests: XCTestCase {
     }
 
     func testSeparateCommandValueAndShortCluster() throws {
-        let parsed = try CLIArguments.parse(["-op", "-c", "colorscheme blue"])
+        let parsed = try CLIArguments.parse(
+            ["-op", "-c", "colorscheme blue", "-u", "repro.lua",
+             "-uNONE"])
 
         XCTAssertEqual(parsed.arguments,
-                       ["-o", "-p", "-c", "colorscheme blue"])
+                       ["-o", "-p", "-c", "colorscheme blue",
+                        "-u", "repro.lua", "-u", "NONE"])
     }
 
     func testDoubleDashMakesEveryFollowingArgumentAFile() throws {
@@ -77,6 +80,7 @@ final class CLIProtocolTests: XCTestCase {
         let incompatible = [
             ["--wait"], ["-f"], ["--clean"], ["-d"], ["-o"], ["-O"],
             ["-p"], ["-R"], ["+42"], ["-c", "set number"], ["-"],
+            ["-u", "repro.lua"],
         ]
         for options in incompatible {
             XCTAssertThrowsError(
@@ -101,6 +105,7 @@ final class CLIProtocolTests: XCTestCase {
             // -N was removed when every invocation began opening a window.
             (["-N"], .unknownOption("-N")),
             (["-c"], .missingValue("-c")),
+            (["-u"], .missingValue("-u")),
         ]
         for (arguments, expected) in cases {
             XCTAssertThrowsError(try CLIArguments.parse(arguments)) { error in

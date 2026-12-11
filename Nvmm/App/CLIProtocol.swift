@@ -420,14 +420,14 @@ nonisolated struct CLIArguments: Sendable, Equatable {
                 result.arguments.append("-\(option)")
             case "f": result.wait = true
             case "h": result.showHelp = true
-            case "c":
-                result.arguments.append("-c")
+            case "c", "u":
+                result.arguments.append("-\(option)")
                 let attached = String(characters.dropFirst(offset + 1))
                 if !attached.isEmpty {
                     result.arguments.append(attached)
                 } else {
                     guard index + 1 < values.count else {
-                        throw CLIArgumentError.missingValue("-c")
+                        throw CLIArgumentError.missingValue("-\(option)")
                     }
                     index += 1
                     result.arguments.append(values[index])

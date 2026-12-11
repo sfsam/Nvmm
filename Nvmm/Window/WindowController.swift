@@ -898,14 +898,15 @@ final class WindowController: NSWindowController, NSWindowDelegate,
         return arguments
     }
 
-    /// Whether `options` already chooses a window layout. A `-c` value is
-    /// skipped so a command that looks like an option is not mistaken for one.
+    /// Whether `options` already chooses a window layout. A `-c` or `-u`
+    /// value is skipped, so a value that looks like an option is not
+    /// mistaken for one.
     private nonisolated static func forwardsLayout(
         _ options: [String]
     ) -> Bool {
         var index = 0
         while index < options.count {
-            if options[index] == "-c" {
+            if ["-c", "-u"].contains(options[index]) {
                 index += 2
             } else if ["-d", "-o", "-O", "-p"].contains(options[index]) {
                 return true
