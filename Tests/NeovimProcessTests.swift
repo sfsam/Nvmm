@@ -1759,9 +1759,11 @@ final class NeovimProcessTests: XCTestCase {
 
             let renderedError = await errorGrid.value
             try await Task.sleep(for: .milliseconds(1_100))
-            let blocked = await process.isBlockedAwaitingInput()
+            // 0.12's prompt blocks the attach past its deadline; 0.13's
+            // answers it. Either way the prompt waits for the user.
+            let mode = await process.mode()
             XCTAssertNotNil(renderedError)
-            XCTAssertTrue(blocked)
+            XCTAssertEqual(mode, .promptEnter)
             await process.perform(.input("<CR>"))
 
             let result = await attach.value
@@ -2471,10 +2473,11 @@ final class NeovimProcessTests: XCTestCase {
         }
     }
 
-    /// The hit-enter prompt blocks with no keys pending, so it is not a
-    /// mapping pause, and saving there is refused outright, before Save As
-    /// puts up a panel it could not finish.
-    func testSaveIsRefusedAtTheHitEnterPrompt() async throws {
+    /// The hit-enter prompt has no keys pending, so it is not a mapping
+    /// pause. A prompt that blocks, as 0.12's does, refuses a save outright,
+    /// before Save As puts up a panel it could not finish. One that answers
+    /// requests, as 0.13's does, lets the write run through it.
+    func testSaveAtTheHitEnterPromptFollowsItsBlocking() async throws {
         try await withNvim { process in
             try await attachLinegridUI(process)
             await process.perform(.input(":echo \"a\\nb\"\r"))
@@ -2483,12 +2486,11 @@ final class NeovimProcessTests: XCTestCase {
             }
             XCTAssertTrue(prompted)
             let blocked = await process.isBlockedAwaitingInput()
-            XCTAssertTrue(blocked)
             let paused = await process.isPausedOnMapping()
             XCTAssertFalse(paused)
 
             let allowed = await process.canSave()
-            XCTAssertFalse(allowed)
+            XCTAssertEqual(allowed, !blocked)
             let stillPrompted = await process.mode()
             XCTAssertEqual(stillPrompted, .promptEnter)
         }
