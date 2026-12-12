@@ -1,0 +1,6 @@
+# Xcode can write a development team into the project file on its own,
+# which would override Config/Signing.xcconfig. This filter drops those
+# lines when the file is staged. Enable it once per clone with:
+#   git config filter.noteam.clean \
+#     "sed '/^[[:space:]]*DEVELOPMENT_TEAM = [A-Z0-9]*;$/d'"
+Nvmm.xcodeproj/project.pbxproj filter=noteam
